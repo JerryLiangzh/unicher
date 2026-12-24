@@ -26,6 +26,8 @@ namespace unicher
                     FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete))
                 {
+                    EnsureNoTrailingCommas(stream);
+                    SkipUtf8Bom(stream);
                     config = serializer.ReadObject(stream) as ToolboxConfig;
                 }
 
@@ -67,6 +69,78 @@ namespace unicher
                 }
             }
             return result;
+        }
+
+        private static void EnsureNoTrailingCommas(FileStream stream)
+        {
+            bool inString = false;
+            bool escaped = false;
+            bool afterComma = false;
+            int value;
+
+            stream.Position = 0;
+            while ((value = stream.ReadByte()) >= 0)
+            {
+                if (inString)
+                {
+                    if (escaped)
+                    {
+                        escaped = false;
+                    }
+                    else if (value == '\\')
+                    {
+                        escaped = true;
+                    }
+                    else if (value == '"')
+                    {
+                        inString = false;
+                    }
+                    continue;
+                }
+
+                if (afterComma)
+                {
+                    if (IsJsonWhitespace(value))
+                    {
+                        continue;
+                    }
+                    if (value == ']' || value == '}')
+                    {
+                        throw new ToolboxConfigException(
+                            "配置 JSON 格式不正确：不支持尾随逗号。");
+                    }
+                    afterComma = false;
+                }
+
+                if (value == '"')
+                {
+                    inString = true;
+                }
+                else if (value == ',')
+                {
+                    afterComma = true;
+                }
+            }
+            stream.Position = 0;
+        }
+
+        private static void SkipUtf8Bom(FileStream stream)
+        {
+            stream.Position = 0;
+            if (stream.Length >= 3 &&
+                stream.ReadByte() == 0xEF &&
+                stream.ReadByte() == 0xBB &&
+                stream.ReadByte() == 0xBF)
+            {
+                return;
+            }
+            stream.Position = 0;
+        }
+
+        private static bool IsJsonWhitespace(int value)
+        {
+            return value == ' ' || value == '\t' ||
+                   value == '\r' || value == '\n';
         }
 
         private void ValidateAndNormalize()
