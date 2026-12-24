@@ -1,0 +1,450 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Windows.Forms;
+
+namespace unicher
+{
+    public sealed class MainForm : Form
+    {
+        private const string AllCategories = "全部";
+
+        private readonly string baseDirectory;
+        private readonly string configPath;
+        private readonly List<ToolItem> allTools = new List<ToolItem>();
+
+        private TextBox searchTextBox;
+        private ListBox categoryListBox;
+        private ListView toolListView;
+        private ToolStripStatusLabel statusLabel;
+        private bool reloading;
+
+        public MainForm()
+        {
+            baseDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            configPath = Path.Combine(baseDirectory, "toolbox.json");
+
+            InitializeWindow();
+            BuildInterface();
+            ReloadConfiguration();
+        }
+
+        private void InitializeWindow()
+        {
+            Text = "Unicher";
+            StartPosition = FormStartPosition.CenterScreen;
+            Size = new Size(900, 540);
+            MinimumSize = new Size(680, 420);
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
+            KeyPreview = true;
+        }
+
+        private void BuildInterface()
+        {
+            TableLayoutPanel rootLayout = new TableLayoutPanel();
+            rootLayout.Dock = DockStyle.Fill;
+            rootLayout.Padding = new Padding(8, 8, 8, 4);
+            rootLayout.ColumnCount = 1;
+            rootLayout.RowCount = 3;
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26F));
+            Controls.Add(rootLayout);
+
+            TableLayoutPanel topLayout = new TableLayoutPanel();
+            topLayout.Dock = DockStyle.Fill;
+            topLayout.Margin = new Padding(0);
+            topLayout.ColumnCount = 3;
+            topLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52F));
+            topLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            topLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82F));
+            rootLayout.Controls.Add(topLayout, 0, 0);
+
+            Label searchLabel = new Label();
+            searchLabel.Text = "搜索：";
+            searchLabel.Dock = DockStyle.Fill;
+            searchLabel.TextAlign = ContentAlignment.MiddleLeft;
+            topLayout.Controls.Add(searchLabel, 0, 0);
+
+            searchTextBox = new TextBox();
+            searchTextBox.Dock = DockStyle.Fill;
+            searchTextBox.Margin = new Padding(3, 5, 3, 3);
+            searchTextBox.TextChanged += delegate { RefreshToolList(); };
+            searchTextBox.KeyDown += SearchTextBox_KeyDown;
+            topLayout.Controls.Add(searchTextBox, 1, 0);
+
+            Button reloadButton = new Button();
+            reloadButton.Text = "重新加载";
+            reloadButton.Dock = DockStyle.Fill;
+            reloadButton.Margin = new Padding(3, 3, 0, 3);
+            reloadButton.Click += delegate { ReloadConfiguration(); };
+            topLayout.Controls.Add(reloadButton, 2, 0);
+
+            SplitContainer splitContainer = new SplitContainer();
+            splitContainer.Dock = DockStyle.Fill;
+            splitContainer.Size = new Size(800, 400);
+            splitContainer.FixedPanel = FixedPanel.Panel1;
+            splitContainer.Panel1MinSize = 110;
+            splitContainer.Panel2MinSize = 300;
+            splitContainer.SplitterDistance = 155;
+            rootLayout.Controls.Add(splitContainer, 0, 1);
+
+            TableLayoutPanel categoryLayout = new TableLayoutPanel();
+            categoryLayout.Dock = DockStyle.Fill;
+            categoryLayout.Margin = new Padding(0, 0, 6, 0);
+            categoryLayout.RowCount = 2;
+            categoryLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
+            categoryLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            splitContainer.Panel1.Controls.Add(categoryLayout);
+
+            Label categoryLabel = new Label();
+            categoryLabel.Text = "分类";
+            categoryLabel.Dock = DockStyle.Fill;
+            categoryLabel.TextAlign = ContentAlignment.MiddleLeft;
+            categoryLayout.Controls.Add(categoryLabel, 0, 0);
+
+            categoryListBox = new ListBox();
+            categoryListBox.Dock = DockStyle.Fill;
+            categoryListBox.IntegralHeight = false;
+            categoryListBox.SelectedIndexChanged += delegate
+            {
+                if (!reloading)
+                {
+                    RefreshToolList();
+                }
+            };
+            categoryLayout.Controls.Add(categoryListBox, 0, 1);
+
+            toolListView = new ListView();
+            toolListView.Dock = DockStyle.Fill;
+            toolListView.View = View.Details;
+            toolListView.FullRowSelect = true;
+            toolListView.GridLines = true;
+            toolListView.HideSelection = false;
+            toolListView.MultiSelect = false;
+            toolListView.ShowItemToolTips = true;
+            toolListView.Columns.Add("名称", 180);
+            toolListView.Columns.Add("分类", 90);
+            toolListView.Columns.Add("目标", 110);
+            toolListView.Columns.Add("说明", 330);
+            toolListView.ItemActivate += delegate { ActivateSelectedTool(); };
+            toolListView.KeyDown += ToolListView_KeyDown;
+            splitContainer.Panel2.Controls.Add(toolListView);
+
+            ContextMenuStrip contextMenu = new ContextMenuStrip();
+            ToolStripMenuItem launchItem = new ToolStripMenuItem("打开");
+            launchItem.Click += delegate { LaunchSelectedTool(false); };
+            ToolStripMenuItem adminItem = new ToolStripMenuItem("以管理员身份运行");
+            adminItem.Click += delegate { LaunchSelectedTool(true); };
+            ToolStripMenuItem directoryItem = new ToolStripMenuItem("打开所在目录");
+            directoryItem.Click += delegate { OpenSelectedToolDirectory(); };
+            contextMenu.Items.Add(launchItem);
+            contextMenu.Items.Add(adminItem);
+            contextMenu.Items.Add(new ToolStripSeparator());
+            contextMenu.Items.Add(directoryItem);
+            contextMenu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs e)
+            {
+                ToolItem selectedTool = GetSelectedTool();
+                e.Cancel = selectedTool == null;
+                if (e.Cancel)
+                {
+                    return;
+                }
+
+                ToolTarget target = TryResolveTarget(selectedTool);
+                adminItem.Enabled = target != null && target.Type == ToolTargetType.File;
+                directoryItem.Enabled = target != null && target.Type != ToolTargetType.Uri;
+                directoryItem.Text = target != null && target.Type == ToolTargetType.Folder
+                    ? "打开文件夹"
+                    : "打开所在目录";
+            };
+            toolListView.ContextMenuStrip = contextMenu;
+
+            StatusStrip statusStrip = new StatusStrip();
+            statusStrip.Dock = DockStyle.Fill;
+            statusStrip.SizingGrip = false;
+            statusLabel = new ToolStripStatusLabel();
+            statusLabel.Spring = true;
+            statusLabel.TextAlign = ContentAlignment.MiddleLeft;
+            statusStrip.Items.Add(statusLabel);
+            rootLayout.Controls.Add(statusStrip, 0, 2);
+        }
+
+        private void ReloadConfiguration()
+        {
+            try
+            {
+                ToolboxConfig config = ToolboxConfig.Load(configPath);
+                allTools.Clear();
+                allTools.AddRange(config.FlattenTools());
+                PopulateCategories(config);
+                RefreshToolList();
+            }
+            catch (Exception ex)
+            {
+                allTools.Clear();
+                PopulateCategories(null);
+                RefreshToolList();
+                statusLabel.Text = "配置加载失败";
+                MessageBox.Show(
+                    this,
+                    ex.Message + "\r\n\r\n配置文件：" + configPath,
+                    "配置加载失败",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void PopulateCategories(ToolboxConfig config)
+        {
+            reloading = true;
+            categoryListBox.BeginUpdate();
+            categoryListBox.Items.Clear();
+            categoryListBox.Items.Add(AllCategories);
+
+            if (config != null)
+            {
+                HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (ToolCategory category in config.Categories)
+                {
+                    if (names.Add(category.Name))
+                    {
+                        categoryListBox.Items.Add(category.Name);
+                    }
+                }
+            }
+
+            categoryListBox.SelectedIndex = 0;
+            categoryListBox.EndUpdate();
+            reloading = false;
+        }
+
+        private void RefreshToolList()
+        {
+            if (toolListView == null || categoryListBox == null)
+            {
+                return;
+            }
+
+            string selectedCategory = categoryListBox.SelectedItem as string;
+            string query = searchTextBox == null ? string.Empty : searchTextBox.Text.Trim();
+
+            toolListView.BeginUpdate();
+            toolListView.Items.Clear();
+
+            foreach (ToolItem tool in allTools)
+            {
+                if (!string.IsNullOrEmpty(selectedCategory) &&
+                    selectedCategory != AllCategories &&
+                    !string.Equals(tool.Category, selectedCategory, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!MatchesQuery(tool, query))
+                {
+                    continue;
+                }
+
+                ToolTarget target = TryResolveTarget(tool);
+                string resolvedPath = target == null ? tool.Path : target.Location;
+                bool exists = target != null && ToolLauncher.TargetExists(target);
+
+                ListViewItem item = new ListViewItem(tool.Name);
+                item.SubItems.Add(tool.Category);
+                item.SubItems.Add(GetTargetDescription(tool, target));
+                item.SubItems.Add(tool.Note);
+                item.Tag = tool;
+                item.ToolTipText = resolvedPath;
+                if (!exists)
+                {
+                    item.ForeColor = SystemColors.GrayText;
+                }
+                toolListView.Items.Add(item);
+            }
+
+            toolListView.EndUpdate();
+            statusLabel.Text = string.Format(
+                "显示 {0} / {1} 个目标；灰色表示本地目标不存在。F5 重新加载，Ctrl+F 搜索。",
+                toolListView.Items.Count,
+                allTools.Count);
+        }
+
+        private ToolTarget TryResolveTarget(ToolItem tool)
+        {
+            try
+            {
+                return ToolLauncher.ResolveTarget(tool, baseDirectory);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private static string GetTargetDescription(ToolItem tool, ToolTarget target)
+        {
+            if (target == null)
+            {
+                return "无效路径";
+            }
+            if (target.Type == ToolTargetType.Folder)
+            {
+                return "文件夹";
+            }
+            if (target.Type == ToolTargetType.Uri)
+            {
+                return "URI";
+            }
+            return tool.Admin ? "文件·管理员" : "文件";
+        }
+
+        private static bool MatchesQuery(ToolItem tool, string query)
+        {
+            if (string.IsNullOrEmpty(query))
+            {
+                return true;
+            }
+
+            return ContainsIgnoreCase(tool.Name, query) ||
+                   ContainsIgnoreCase(tool.Category, query) ||
+                   ContainsIgnoreCase(tool.Note, query) ||
+                   ContainsIgnoreCase(tool.Path, query) ||
+                   ContainsIgnoreCase(tool.Type, query);
+        }
+
+        private static bool ContainsIgnoreCase(string text, string query)
+        {
+            return text != null && text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private ToolItem GetSelectedTool()
+        {
+            if (toolListView.SelectedItems.Count == 0)
+            {
+                return null;
+            }
+            return toolListView.SelectedItems[0].Tag as ToolItem;
+        }
+
+        private void ActivateSelectedTool()
+        {
+            ToolItem tool = GetSelectedTool();
+            if (tool != null)
+            {
+                LaunchSelectedTool(tool.Admin);
+            }
+        }
+
+        private void LaunchSelectedTool(bool runAsAdministrator)
+        {
+            ToolItem tool = GetSelectedTool();
+            if (tool == null)
+            {
+                return;
+            }
+
+            try
+            {
+                LaunchOutcome outcome = ToolLauncher.Launch(
+                    tool,
+                    baseDirectory,
+                    runAsAdministrator);
+                if (outcome == LaunchOutcome.Cancelled)
+                {
+                    statusLabel.Text = "已取消管理员启动：" + tool.Name;
+                }
+                else
+                {
+                    statusLabel.Text = runAsAdministrator
+                        ? "已请求管理员启动：" + tool.Name
+                        : "已请求打开：" + tool.Name;
+                }
+            }
+            catch (Exception ex)
+            {
+                statusLabel.Text = "打开失败：" + tool.Name;
+                MessageBox.Show(
+                    this,
+                    ex.Message,
+                    "无法打开 " + tool.Name,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void OpenSelectedToolDirectory()
+        {
+            ToolItem tool = GetSelectedTool();
+            if (tool == null)
+            {
+                return;
+            }
+
+            try
+            {
+                ToolLauncher.OpenDirectory(tool, baseDirectory);
+                statusLabel.Text = "已打开目录：" + tool.Name;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    ex.Message,
+                    "无法打开目录",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void SearchTextBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Enter)
+            {
+                return;
+            }
+
+            if (toolListView.Items.Count > 0)
+            {
+                toolListView.Items[0].Selected = true;
+                toolListView.Items[0].Focused = true;
+                ActivateSelectedTool();
+            }
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+        }
+
+        private void ToolListView_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                ActivateSelectedTool();
+                e.Handled = true;
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.Handled)
+            {
+                return;
+            }
+
+            if (e.KeyCode == Keys.F5)
+            {
+                ReloadConfiguration();
+                e.Handled = true;
+            }
+            else if (e.Control && e.KeyCode == Keys.F)
+            {
+                searchTextBox.Focus();
+                searchTextBox.SelectAll();
+                e.Handled = true;
+            }
+        }
+    }
+}
