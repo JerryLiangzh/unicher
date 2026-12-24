@@ -1,0 +1,61 @@
+{
+  "categories": [
+    {
+      "name": "CPU",
+      "tools": [
+        {
+          "name": "CPU-Z",
+          "path": "tools/cpu/CPU-Z/cpuz_x64.exe",
+          "admin": false,
+          "arguments": "",
+          "note": "处理器、主板和内存信息"
+        }
+      ]
+    },
+    {
+      "name": "显卡",
+      "tools": [
+        {
+          "name": "GPU-Z",
+          "path": "tools/gpu/GPU-Z/GPU-Z.exe",
+          "admin": false,
+          "arguments": "",
+          "note": "显卡与实时传感器信息"
+        }
+      ]
+    },
+    {
+      "name": "硬盘",
+      "tools": [
+        {
+          "name": "CrystalDiskInfo",
+          "path": "tools/disk/CrystalDiskInfo/DiskInfo64.exe",
+          "admin": true,
+          "arguments": "",
+          "note": "硬盘健康状态；双击时请求管理员权限"
+        }
+      ]
+    },
+    {
+      "name": "快捷方式",
+      "tools": [
+        {
+          "name": "启动器目录",
+          "type": "folder",
+          "path": ".",
+          "admin": false,
+          "arguments": "",
+          "note": "打开 unicher.exe 所在文件夹"
+        },
+        {
+          "name": "显示设置",
+          "type": "uri",
+          "path": "ms-settings:display",
+          "admin": false,
+          "arguments": "",
+          "note": "打开 Windows 显示设置"
+        }
+      ]
+    }
+  ]
+}

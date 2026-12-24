@@ -1,0 +1,52 @@
+@echo off
+setlocal
+pushd "%~dp0"
+
+set "CSC=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if not exist "%CSC%" set "CSC=%SystemRoot%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+if not exist "%CSC%" goto no_compiler
+
+if not exist "dist" mkdir "dist"
+
+"%CSC%" ^
+  /nologo ^
+  /target:winexe ^
+  /platform:anycpu ^
+  /optimize+ ^
+  /codepage:65001 ^
+  /win32manifest:app.manifest ^
+  /out:"dist\unicher.exe" ^
+  /reference:System.dll ^
+  /reference:System.Core.dll ^
+  /reference:System.Drawing.dll ^
+  /reference:System.Windows.Forms.dll ^
+  /reference:System.Runtime.Serialization.dll ^
+  "src\Program.cs" ^
+  "src\ToolboxConfig.cs" ^
+  "src\ToolLauncher.cs" ^
+  "src\MainForm.cs"
+if errorlevel 1 goto build_failed
+
+if not exist "dist\toolbox.json" copy /y "toolbox.json" "dist\toolbox.json" >nul
+if errorlevel 1 goto build_failed
+
+echo.
+echo Build succeeded: dist\unicher.exe
+echo Edit dist\toolbox.json, then place portable tools under dist\tools\.
+popd
+pause
+exit /b 0
+
+:no_compiler
+echo .NET Framework C# compiler was not found.
+echo Install or enable .NET Framework 4.8, then run this script again.
+popd
+pause
+exit /b 1
+
+:build_failed
+echo.
+echo Build failed. Review the compiler messages above.
+popd
+pause
+exit /b 1
