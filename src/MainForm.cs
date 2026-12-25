@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 namespace unicher
@@ -13,6 +14,8 @@ namespace unicher
         private readonly string baseDirectory;
         private readonly string configPath;
         private readonly List<ToolItem> allTools = new List<ToolItem>();
+        private readonly List<ToolboxDiagnostic> configurationWarnings =
+            new List<ToolboxDiagnostic>();
 
         private TextBox searchTextBox;
         private ListBox categoryListBox;
@@ -27,7 +30,7 @@ namespace unicher
 
             InitializeWindow();
             BuildInterface();
-            ReloadConfiguration();
+            Shown += delegate { ReloadConfiguration(); };
         }
 
         private void InitializeWindow()
@@ -178,24 +181,61 @@ namespace unicher
             try
             {
                 ToolboxConfig config = ToolboxConfig.Load(configPath);
+                List<ToolboxDiagnostic> warnings =
+                    ToolboxDiagnostics.Analyze(config, baseDirectory);
                 allTools.Clear();
                 allTools.AddRange(config.FlattenTools());
+                configurationWarnings.Clear();
+                configurationWarnings.AddRange(warnings);
                 PopulateCategories(config);
                 RefreshToolList();
+                if (warnings.Count > 0)
+                {
+                    ShowConfigurationWarnings();
+                }
             }
-            catch (Exception ex)
+            catch (ToolboxConfigException ex)
             {
-                allTools.Clear();
-                PopulateCategories(null);
-                RefreshToolList();
-                statusLabel.Text = "配置加载失败";
-                MessageBox.Show(
-                    this,
-                    ex.Message + "\r\n\r\n配置文件：" + configPath,
-                    "配置加载失败",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
+                HandleConfigurationLoadFailure(ex.GetUserMessage());
             }
+            catch (Exception)
+            {
+                HandleConfigurationLoadFailure("发生未预期的配置加载错误。");
+            }
+        }
+
+        private void HandleConfigurationLoadFailure(string message)
+        {
+            allTools.Clear();
+            configurationWarnings.Clear();
+            PopulateCategories(null);
+            RefreshToolList();
+            statusLabel.Text = "配置加载失败";
+            MessageBox.Show(
+                this,
+                message + "\r\n\r\n配置文件：" + configPath,
+                "配置加载失败",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+
+        private void ShowConfigurationWarnings()
+        {
+            StringBuilder message = new StringBuilder();
+            message.AppendLine("配置已加载，以下项目需要人工检查：");
+            message.AppendLine();
+            foreach (ToolboxDiagnostic warning in configurationWarnings)
+            {
+                message.AppendLine(warning.Format());
+                message.AppendLine();
+            }
+            message.Append("这些警告不会自动修改配置，也不会阻止其他工具打开。");
+            MessageBox.Show(
+                this,
+                message.ToString(),
+                "配置警告（" + configurationWarnings.Count + " 条）",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
         }
 
         private void PopulateCategories(ToolboxConfig config)
@@ -267,10 +307,14 @@ namespace unicher
             }
 
             toolListView.EndUpdate();
+            string warningStatus = configurationWarnings.Count == 0
+                ? string.Empty
+                : "，发现 " + configurationWarnings.Count + " 条配置警告";
             statusLabel.Text = string.Format(
-                "显示 {0} / {1} 个目标；灰色表示本地目标不存在。F5 重新加载，Ctrl+F 搜索。",
+                "显示 {0} / {1} 个目标{2}；灰色表示本地目标不存在。F5 重新加载，Ctrl+F 搜索。",
                 toolListView.Items.Count,
-                allTools.Count);
+                allTools.Count,
+                warningStatus);
         }
 
         private ToolTarget TryResolveTarget(ToolItem tool)
@@ -364,12 +408,22 @@ namespace unicher
                         : "已请求打开：" + tool.Name;
                 }
             }
-            catch (Exception ex)
+            catch (ToolLaunchException ex)
             {
                 statusLabel.Text = "打开失败：" + tool.Name;
                 MessageBox.Show(
                     this,
-                    ex.Message,
+                    GetToolErrorMessage(tool, ex),
+                    "无法打开 " + tool.Name,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+            catch (Exception)
+            {
+                statusLabel.Text = "打开失败：" + tool.Name;
+                MessageBox.Show(
+                    this,
+                    "发生未预期的启动错误，目标未打开。",
                     "无法打开 " + tool.Name,
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
@@ -389,15 +443,31 @@ namespace unicher
                 ToolLauncher.OpenDirectory(tool, baseDirectory);
                 statusLabel.Text = "已打开目录：" + tool.Name;
             }
-            catch (Exception ex)
+            catch (ToolLaunchException ex)
             {
+                statusLabel.Text = "打开目录失败：" + tool.Name;
                 MessageBox.Show(
                     this,
-                    ex.Message,
+                    GetToolErrorMessage(tool, ex),
                     "无法打开目录",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
+            catch (Exception)
+            {
+                statusLabel.Text = "打开目录失败：" + tool.Name;
+                MessageBox.Show(
+                    this,
+                    "发生未预期的目录打开错误。",
+                    "无法打开目录",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private static string GetToolErrorMessage(ToolItem tool, ToolLaunchException ex)
+        {
+            return ToolboxMessage.ToolLocation(tool, ex.Field) + ex.Message;
         }
 
         private void SearchTextBox_KeyDown(object sender, KeyEventArgs e)

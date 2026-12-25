@@ -34,6 +34,9 @@ namespace unicher
     public static class ToolLauncher
     {
         private const int ErrorCancelled = 1223;
+        private const int ErrorFileNotFound = 2;
+        private const int ErrorPathNotFound = 3;
+        private const int ErrorNoAssociation = 1155;
 
         public static ToolTarget ResolveTarget(ToolItem tool, string baseDirectory)
         {
@@ -83,12 +86,18 @@ namespace unicher
 
             if (runAsAdministrator && target.Type != ToolTargetType.File)
             {
-                throw new ToolLaunchException("只有文件目标支持管理员启动。");
+                throw new ToolLaunchException(
+                    ToolLaunchErrorKind.UnsupportedOption,
+                    "admin",
+                    "只有文件目标支持管理员启动。");
             }
             if (target.Type != ToolTargetType.File &&
                 !string.IsNullOrWhiteSpace(tool.Arguments))
             {
-                throw new ToolLaunchException("只有文件目标支持 arguments 参数。");
+                throw new ToolLaunchException(
+                    ToolLaunchErrorKind.UnsupportedOption,
+                    "arguments",
+                    "只有文件目标支持 arguments 参数。");
             }
 
             ProcessStartInfo startInfo = new ProcessStartInfo();
@@ -120,9 +129,7 @@ namespace unicher
                 {
                     return LaunchOutcome.Cancelled;
                 }
-                throw new ToolLaunchException(
-                    "Windows 无法打开该目标：" + ex.Message,
-                    ex);
+                throw ClassifyShellException(ex);
             }
         }
 
@@ -131,7 +138,10 @@ namespace unicher
             ToolTarget target = ResolveTarget(tool, baseDirectory);
             if (target.Type == ToolTargetType.Uri)
             {
-                throw new ToolLaunchException("URI 目标没有本地所在目录。");
+                throw new ToolLaunchException(
+                    ToolLaunchErrorKind.UnsupportedOption,
+                    "path",
+                    "URI 目标没有本地所在目录。");
             }
 
             string directory = target.Type == ToolTargetType.Folder
@@ -139,26 +149,105 @@ namespace unicher
                 : Path.GetDirectoryName(target.Location);
             if (!Directory.Exists(directory))
             {
-                throw new ToolLaunchException("找不到目标目录：\r\n" + directory);
+                throw new ToolLaunchException(
+                    ToolLaunchErrorKind.DirectoryNotFound,
+                    "path",
+                    "找不到目标目录：\r\n" + directory);
             }
 
             ProcessStartInfo startInfo = new ProcessStartInfo();
             startInfo.FileName = "explorer.exe";
             startInfo.Arguments = "\"" + directory + "\"";
             startInfo.UseShellExecute = true;
-            using (Process process = Process.Start(startInfo))
+            try
             {
+                using (Process process = Process.Start(startInfo))
+                {
+                }
             }
+            catch (Win32Exception ex)
+            {
+                throw new ToolLaunchException(
+                    ToolLaunchErrorKind.StartFailed,
+                    "path",
+                    "Windows 无法打开目标目录：\r\n" + directory,
+                    ex);
+            }
+        }
+
+        internal static ToolLaunchException ClassifyShellException(Win32Exception ex)
+        {
+            if (ex.NativeErrorCode == ErrorNoAssociation)
+            {
+                return new ToolLaunchException(
+                    ToolLaunchErrorKind.NoShellAssociation,
+                    "path",
+                    "Windows 没有为该目标配置默认打开程序。",
+                    ex);
+            }
+            if (ex.NativeErrorCode == ErrorFileNotFound)
+            {
+                return new ToolLaunchException(
+                    ToolLaunchErrorKind.FileNotFound,
+                    "path",
+                    "启动时已找不到目标文件。",
+                    ex);
+            }
+            if (ex.NativeErrorCode == ErrorPathNotFound)
+            {
+                return new ToolLaunchException(
+                    ToolLaunchErrorKind.DirectoryNotFound,
+                    "path",
+                    "启动时已找不到目标目录。",
+                    ex);
+            }
+            return new ToolLaunchException(
+                ToolLaunchErrorKind.StartFailed,
+                "path",
+                "Windows 无法启动或打开该目标。",
+                ex);
         }
 
         private static string ResolveFileSystemPath(string configuredPath, string baseDirectory)
         {
-            string expandedPath = Environment.ExpandEnvironmentVariables(configuredPath);
-            if (Path.IsPathRooted(expandedPath))
+            try
             {
-                return Path.GetFullPath(expandedPath);
+                if (configuredPath.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+                {
+                    throw InvalidPath(configuredPath, null);
+                }
+                string expandedPath = Environment.ExpandEnvironmentVariables(configuredPath);
+                if (expandedPath.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+                {
+                    throw InvalidPath(configuredPath, null);
+                }
+                if (Path.IsPathRooted(expandedPath))
+                {
+                    return Path.GetFullPath(expandedPath);
+                }
+                return Path.GetFullPath(Path.Combine(baseDirectory, expandedPath));
             }
-            return Path.GetFullPath(Path.Combine(baseDirectory, expandedPath));
+            catch (ArgumentException ex)
+            {
+                throw InvalidPath(configuredPath, ex);
+            }
+            catch (NotSupportedException ex)
+            {
+                throw InvalidPath(configuredPath, ex);
+            }
+            catch (PathTooLongException ex)
+            {
+                throw InvalidPath(configuredPath, ex);
+            }
+        }
+
+        private static ToolLaunchException InvalidPath(string configuredPath, Exception ex)
+        {
+            return new ToolLaunchException(
+                ToolLaunchErrorKind.InvalidPath,
+                "path",
+                "本地路径无效：\r\n" + configuredPath,
+                ex);
         }
 
         private static ToolTargetType ParseTargetType(string configuredType)
@@ -176,7 +265,10 @@ namespace unicher
                 case "uri":
                     return ToolTargetType.Uri;
                 default:
-                    throw new ToolLaunchException("不支持的目标类型：" + configuredType);
+                    throw new ToolLaunchException(
+                        ToolLaunchErrorKind.InvalidTargetType,
+                        "type",
+                        "不支持的目标类型：" + configuredType);
             }
         }
 
@@ -187,15 +279,27 @@ namespace unicher
                 return;
             }
 
-            string targetKind = target.Type == ToolTargetType.Folder ? "文件夹" : "文件";
-            throw new ToolLaunchException("找不到目标" + targetKind + "：\r\n" + target.Location);
+            if (target.Type == ToolTargetType.Folder)
+            {
+                throw new ToolLaunchException(
+                    ToolLaunchErrorKind.DirectoryNotFound,
+                    "path",
+                    "找不到目标文件夹：\r\n" + target.Location);
+            }
+            throw new ToolLaunchException(
+                ToolLaunchErrorKind.FileNotFound,
+                "path",
+                "找不到目标文件：\r\n" + target.Location);
         }
 
         private static void ValidateUri(string value)
         {
             if (!IsUri(value))
             {
-                throw new ToolLaunchException("URI 无效或缺少协议前缀：\r\n" + value);
+                throw new ToolLaunchException(
+                    ToolLaunchErrorKind.InvalidUri,
+                    "path",
+                    "URI 无效或缺少协议前缀：\r\n" + value);
             }
         }
 
@@ -208,16 +312,50 @@ namespace unicher
         }
     }
 
+    public enum ToolLaunchErrorKind
+    {
+        InvalidPath,
+        InvalidUri,
+        InvalidTargetType,
+        FileNotFound,
+        DirectoryNotFound,
+        UnsupportedOption,
+        NoShellAssociation,
+        StartFailed
+    }
+
     public sealed class ToolLaunchException : Exception
     {
+        public ToolLaunchErrorKind Kind { get; private set; }
+        public string Field { get; private set; }
+
         public ToolLaunchException(string message)
-            : base(message)
+            : this(ToolLaunchErrorKind.StartFailed, null, message, null)
         {
         }
 
         public ToolLaunchException(string message, Exception innerException)
+            : this(ToolLaunchErrorKind.StartFailed, null, message, innerException)
+        {
+        }
+
+        public ToolLaunchException(
+            ToolLaunchErrorKind kind,
+            string field,
+            string message)
+            : this(kind, field, message, null)
+        {
+        }
+
+        public ToolLaunchException(
+            ToolLaunchErrorKind kind,
+            string field,
+            string message,
+            Exception innerException)
             : base(message, innerException)
         {
+            Kind = kind;
+            Field = field;
         }
     }
 }

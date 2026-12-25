@@ -6,6 +6,113 @@ using System.Runtime.Serialization.Json;
 
 namespace unicher
 {
+    public enum ConfigErrorKind
+    {
+        Read,
+        JsonSyntax,
+        Validation
+    }
+
+    public enum ToolboxDiagnosticCode
+    {
+        DuplicateToolName,
+        DuplicateToolPath,
+        UnsupportedAdmin,
+        UnsupportedArguments
+    }
+
+    internal static class ToolboxMessage
+    {
+        public static string Location(
+            int categoryIndex,
+            string categoryName,
+            int toolIndex,
+            string toolName,
+            string field)
+        {
+            string location = string.Empty;
+            if (categoryIndex > 0)
+            {
+                location = "分类 " + categoryIndex;
+                if (!string.IsNullOrWhiteSpace(categoryName))
+                {
+                    location += "「" + categoryName + "」";
+                }
+            }
+
+            if (toolIndex > 0)
+            {
+                if (location.Length > 0)
+                {
+                    location += " / ";
+                }
+                location += "工具 " + toolIndex;
+                if (!string.IsNullOrWhiteSpace(toolName))
+                {
+                    location += "「" + toolName + "」";
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(field))
+            {
+                if (location.Length > 0)
+                {
+                    location += " / ";
+                }
+                location += "字段 " + field;
+            }
+
+            return location.Length == 0 ? string.Empty : location + "：";
+        }
+
+        public static string ToolLocation(ToolItem tool, string field)
+        {
+            return Location(
+                tool.CategoryIndex,
+                tool.Category,
+                tool.ToolIndex,
+                tool.Name,
+                field);
+        }
+    }
+
+    public sealed class ToolboxDiagnostic
+    {
+        public ToolboxDiagnosticCode Code { get; private set; }
+        public int CategoryIndex { get; private set; }
+        public string CategoryName { get; private set; }
+        public int ToolIndex { get; private set; }
+        public string ToolName { get; private set; }
+        public string Field { get; private set; }
+        public string Message { get; private set; }
+
+        internal ToolboxDiagnostic(
+            ToolboxDiagnosticCode code,
+            ToolCategory category,
+            ToolItem tool,
+            string field,
+            string message)
+        {
+            Code = code;
+            CategoryIndex = tool.CategoryIndex;
+            CategoryName = category.Name;
+            ToolIndex = tool.ToolIndex;
+            ToolName = tool.Name;
+            Field = field;
+            Message = message;
+        }
+
+        public string Format()
+        {
+            return ToolboxMessage.Location(
+                CategoryIndex,
+                CategoryName,
+                ToolIndex,
+                ToolName,
+                Field) + Message;
+        }
+    }
+
     [DataContract]
     public sealed class ToolboxConfig
     {
@@ -33,7 +140,10 @@ namespace unicher
 
                 if (config == null)
                 {
-                    throw new ToolboxConfigException("配置文件内容为空。");
+                    throw new ToolboxConfigException(
+                        ConfigErrorKind.Validation,
+                        "配置文件内容为空。",
+                        null);
                 }
 
                 config.ValidateAndNormalize();
@@ -45,15 +155,24 @@ namespace unicher
             }
             catch (SerializationException ex)
             {
-                throw new ToolboxConfigException("配置 JSON 格式不正确：" + ex.Message, ex);
+                throw new ToolboxConfigException(
+                    ConfigErrorKind.JsonSyntax,
+                    "配置 JSON 格式不正确，请检查语法。",
+                    ex);
             }
             catch (IOException ex)
             {
-                throw new ToolboxConfigException("无法读取配置文件：" + ex.Message, ex);
+                throw new ToolboxConfigException(
+                    ConfigErrorKind.Read,
+                    "无法读取配置文件，请确认文件存在且路径正确。",
+                    ex);
             }
             catch (UnauthorizedAccessException ex)
             {
-                throw new ToolboxConfigException("没有权限读取配置文件：" + ex.Message, ex);
+                throw new ToolboxConfigException(
+                    ConfigErrorKind.Read,
+                    "没有权限读取配置文件。",
+                    ex);
             }
         }
 
@@ -107,7 +226,9 @@ namespace unicher
                     if (value == ']' || value == '}')
                     {
                         throw new ToolboxConfigException(
-                            "配置 JSON 格式不正确：不支持尾随逗号。");
+                            ConfigErrorKind.JsonSyntax,
+                            "配置 JSON 格式不正确：不支持尾随逗号。",
+                            null);
                     }
                     afterComma = false;
                 }
@@ -147,39 +268,96 @@ namespace unicher
         {
             if (Categories == null)
             {
-                throw new ToolboxConfigException("配置中必须包含 categories 数组。");
+                throw new ToolboxConfigException(
+                    "配置中必须包含 categories 数组。",
+                    0,
+                    null,
+                    0,
+                    null,
+                    "categories");
             }
 
-            foreach (ToolCategory category in Categories)
+            for (int categoryOffset = 0;
+                categoryOffset < Categories.Count;
+                categoryOffset++)
             {
+                int categoryIndex = categoryOffset + 1;
+                ToolCategory category = Categories[categoryOffset];
                 if (category == null)
                 {
-                    throw new ToolboxConfigException("分类不能为 null。");
+                    throw new ToolboxConfigException(
+                        "分类不能为 null。",
+                        categoryIndex,
+                        null,
+                        0,
+                        null,
+                        null);
                 }
 
-                category.Name = RequireText(category.Name, "分类名称");
+                category.Name = RequireText(
+                    category.Name,
+                    "分类名称",
+                    categoryIndex,
+                    category.Name,
+                    0,
+                    null,
+                    "name");
                 if (category.Tools == null)
                 {
                     category.Tools = new List<ToolItem>();
                 }
 
-                foreach (ToolItem tool in category.Tools)
+                for (int toolOffset = 0; toolOffset < category.Tools.Count; toolOffset++)
                 {
+                    int toolIndex = toolOffset + 1;
+                    ToolItem tool = category.Tools[toolOffset];
                     if (tool == null)
                     {
-                        throw new ToolboxConfigException("分类“" + category.Name + "”中包含空工具项。");
+                        throw new ToolboxConfigException(
+                            "分类中包含空工具项。",
+                            categoryIndex,
+                            category.Name,
+                            toolIndex,
+                            null,
+                            null);
                     }
 
-                    tool.Name = RequireText(tool.Name, "工具名称");
-                    tool.Path = RequireText(tool.Path, "工具 " + tool.Name + " 的 path");
-                    tool.Type = NormalizeTargetType(tool.Type, tool.Name);
+                    tool.CategoryIndex = categoryIndex;
+                    tool.ToolIndex = toolIndex;
+                    tool.Name = RequireText(
+                        tool.Name,
+                        "工具名称",
+                        categoryIndex,
+                        category.Name,
+                        toolIndex,
+                        tool.Name,
+                        "name");
+                    tool.Path = RequireText(
+                        tool.Path,
+                        "工具路径",
+                        categoryIndex,
+                        category.Name,
+                        toolIndex,
+                        tool.Name,
+                        "path");
+                    tool.Type = NormalizeTargetType(
+                        tool.Type,
+                        categoryIndex,
+                        category.Name,
+                        toolIndex,
+                        tool.Name);
                     tool.Note = tool.Note ?? string.Empty;
                     tool.Arguments = tool.Arguments ?? string.Empty;
                 }
             }
         }
 
-        private static string NormalizeTargetType(string value, string toolName)
+        private static string NormalizeTargetType(
+            string value,
+            int categoryIndex,
+            string categoryName,
+            int toolIndex,
+            string toolName)
         {
             string type = string.IsNullOrWhiteSpace(value)
                 ? "auto"
@@ -190,16 +368,125 @@ namespace unicher
             }
 
             throw new ToolboxConfigException(
-                "工具 " + toolName + " 的 type 仅支持 auto、file、folder、uri。");
+                "仅支持 auto、file、folder、uri。",
+                categoryIndex,
+                categoryName,
+                toolIndex,
+                toolName,
+                "type");
         }
 
-        private static string RequireText(string value, string fieldName)
+        private static string RequireText(
+            string value,
+            string label,
+            int categoryIndex,
+            string categoryName,
+            int toolIndex,
+            string toolName,
+            string field)
         {
             if (string.IsNullOrWhiteSpace(value))
             {
-                throw new ToolboxConfigException(fieldName + "不能为空。");
+                throw new ToolboxConfigException(
+                    label + "不能为空。",
+                    categoryIndex,
+                    categoryName,
+                    toolIndex,
+                    toolName,
+                    field);
             }
             return value.Trim();
+        }
+    }
+
+    public static class ToolboxDiagnostics
+    {
+        public static List<ToolboxDiagnostic> Analyze(
+            ToolboxConfig config,
+            string baseDirectory)
+        {
+            List<ToolboxDiagnostic> result = new List<ToolboxDiagnostic>();
+            Dictionary<string, ToolItem> localPaths =
+                new Dictionary<string, ToolItem>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, ToolItem> uriPaths =
+                new Dictionary<string, ToolItem>(StringComparer.Ordinal);
+
+            foreach (ToolCategory category in config.Categories)
+            {
+                Dictionary<string, ToolItem> names =
+                    new Dictionary<string, ToolItem>(StringComparer.OrdinalIgnoreCase);
+                foreach (ToolItem tool in category.Tools)
+                {
+                    if (names.ContainsKey(tool.Name))
+                    {
+                        result.Add(new ToolboxDiagnostic(
+                            ToolboxDiagnosticCode.DuplicateToolName,
+                            category,
+                            tool,
+                            "name",
+                            "同一分类中存在重复工具名，请确认是否需要区分。"));
+                    }
+                    else
+                    {
+                        names.Add(tool.Name, tool);
+                    }
+
+                    ToolTarget target;
+                    try
+                    {
+                        target = ToolLauncher.ResolveTarget(tool, baseDirectory);
+                    }
+                    catch (ToolLaunchException)
+                    {
+                        // 无效目标仍由列表和实际启动路径报告，不阻断整份配置。
+                        continue;
+                    }
+
+                    if (target.Type == ToolTargetType.Folder ||
+                        target.Type == ToolTargetType.Uri)
+                    {
+                        string targetKind = target.Type == ToolTargetType.Folder
+                            ? "文件夹"
+                            : "URI";
+                        if (tool.Admin)
+                        {
+                            result.Add(new ToolboxDiagnostic(
+                                ToolboxDiagnosticCode.UnsupportedAdmin,
+                                category,
+                                tool,
+                                "admin",
+                                targetKind + "目标不支持 admin:true；请删除该字段或改为 false。"));
+                        }
+                        if (!string.IsNullOrWhiteSpace(tool.Arguments))
+                        {
+                            result.Add(new ToolboxDiagnostic(
+                                ToolboxDiagnosticCode.UnsupportedArguments,
+                                category,
+                                tool,
+                                "arguments",
+                                targetKind + "目标不支持 arguments；请删除该字段或清空。"));
+                        }
+                    }
+
+                    Dictionary<string, ToolItem> paths = target.Type == ToolTargetType.Uri
+                        ? uriPaths
+                        : localPaths;
+                    if (paths.ContainsKey(target.Location))
+                    {
+                        result.Add(new ToolboxDiagnostic(
+                            ToolboxDiagnosticCode.DuplicateToolPath,
+                            category,
+                            tool,
+                            "path",
+                            "与其他工具指向同一目标，请确认是否重复配置。"));
+                    }
+                    else
+                    {
+                        paths.Add(target.Location, tool);
+                    }
+                }
+            }
+            return result;
         }
     }
 
@@ -235,18 +522,83 @@ namespace unicher
         public string Note { get; set; }
 
         public string Category { get; set; }
+        public int CategoryIndex { get; set; }
+        public int ToolIndex { get; set; }
     }
 
     public sealed class ToolboxConfigException : Exception
     {
+        public ConfigErrorKind Kind { get; private set; }
+        public int CategoryIndex { get; private set; }
+        public string CategoryName { get; private set; }
+        public int ToolIndex { get; private set; }
+        public string ToolName { get; private set; }
+        public string Field { get; private set; }
+
         public ToolboxConfigException(string message)
-            : base(message)
+            : this(ConfigErrorKind.Validation, message, null)
         {
         }
 
         public ToolboxConfigException(string message, Exception innerException)
+            : this(ConfigErrorKind.Validation, message, innerException)
+        {
+        }
+
+        public ToolboxConfigException(
+            ConfigErrorKind kind,
+            string message,
+            Exception innerException)
+            : this(kind, message, innerException, 0, null, 0, null, null)
+        {
+        }
+
+        public ToolboxConfigException(
+            string message,
+            int categoryIndex,
+            string categoryName,
+            int toolIndex,
+            string toolName,
+            string field)
+            : this(
+                ConfigErrorKind.Validation,
+                message,
+                null,
+                categoryIndex,
+                categoryName,
+                toolIndex,
+                toolName,
+                field)
+        {
+        }
+
+        internal ToolboxConfigException(
+            ConfigErrorKind kind,
+            string message,
+            Exception innerException,
+            int categoryIndex,
+            string categoryName,
+            int toolIndex,
+            string toolName,
+            string field)
             : base(message, innerException)
         {
+            Kind = kind;
+            CategoryIndex = categoryIndex;
+            CategoryName = categoryName;
+            ToolIndex = toolIndex;
+            ToolName = toolName;
+            Field = field;
+        }
+
+        public string GetUserMessage()
+        {
+            return ToolboxMessage.Location(
+                CategoryIndex,
+                CategoryName,
+                ToolIndex,
+                ToolName,
+                Field) + Message;
         }
     }
 }
