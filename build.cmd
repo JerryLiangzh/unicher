@@ -21,6 +21,7 @@ if not exist "dist" mkdir "dist"
   /reference:System.Drawing.dll ^
   /reference:System.Windows.Forms.dll ^
   /reference:System.Runtime.Serialization.dll ^
+  "src\AssemblyInfo.cs" ^
   "src\Program.cs" ^
   "src\ToolboxConfig.cs" ^
   "src\ToolLauncher.cs" ^
