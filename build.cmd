@@ -24,6 +24,8 @@ if not exist "dist" mkdir "dist"
   "src\Program.cs" ^
   "src\ToolboxConfig.cs" ^
   "src\ToolLauncher.cs" ^
+  "src\ToolboxAnalysis.cs" ^
+  "src\ConfigAnalysisForm.cs" ^
   "src\MainForm.cs"
 if errorlevel 1 goto build_failed
 

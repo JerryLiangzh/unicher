@@ -16,6 +16,7 @@ namespace unicher
         private readonly List<ToolItem> allTools = new List<ToolItem>();
         private readonly List<ToolboxDiagnostic> configurationWarnings =
             new List<ToolboxDiagnostic>();
+        private ToolboxConfig loadedConfig;
 
         private TextBox searchTextBox;
         private ListBox categoryListBox;
@@ -174,6 +175,16 @@ namespace unicher
             statusLabel.TextAlign = ContentAlignment.MiddleLeft;
             statusStrip.Items.Add(statusLabel);
             rootLayout.Controls.Add(statusStrip, 0, 2);
+
+            MenuStrip mainMenu = new MenuStrip();
+            ToolStripMenuItem configurationMenu = new ToolStripMenuItem("配置(&C)");
+            ToolStripMenuItem analysisItem = new ToolStripMenuItem("只读配置分析(&A)...");
+            analysisItem.ShortcutKeys = Keys.F6;
+            analysisItem.Click += delegate { ShowConfigurationAnalysis(); };
+            configurationMenu.DropDownItems.Add(analysisItem);
+            mainMenu.Items.Add(configurationMenu);
+            MainMenuStrip = mainMenu;
+            Controls.Add(mainMenu);
         }
 
         private void ReloadConfiguration()
@@ -185,6 +196,7 @@ namespace unicher
                     ToolboxDiagnostics.Analyze(config, baseDirectory);
                 allTools.Clear();
                 allTools.AddRange(config.FlattenTools());
+                loadedConfig = config;
                 configurationWarnings.Clear();
                 configurationWarnings.AddRange(warnings);
                 PopulateCategories(config);
@@ -206,6 +218,7 @@ namespace unicher
 
         private void HandleConfigurationLoadFailure(string message)
         {
+            loadedConfig = null;
             allTools.Clear();
             configurationWarnings.Clear();
             PopulateCategories(null);
@@ -217,6 +230,18 @@ namespace unicher
                 "配置加载失败",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
+        }
+
+        private void ShowConfigurationAnalysis()
+        {
+            using (ConfigAnalysisForm form = new ConfigAnalysisForm(
+                configPath,
+                baseDirectory,
+                loadedConfig,
+                configurationWarnings))
+            {
+                form.ShowDialog(this);
+            }
         }
 
         private void ShowConfigurationWarnings()
@@ -507,6 +532,11 @@ namespace unicher
             if (e.KeyCode == Keys.F5)
             {
                 ReloadConfiguration();
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.F6)
+            {
+                ShowConfigurationAnalysis();
                 e.Handled = true;
             }
             else if (e.Control && e.KeyCode == Keys.F)
