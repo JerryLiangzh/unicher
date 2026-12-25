@@ -479,6 +479,184 @@ namespace unicher
                     "{\"name\":\"同名\",\"type\":\"uri\",\"path\":\"ms-settings:display\"}]}]}");
                 Equal(0, ToolboxDiagnostics.Analyze(config, caseDirectory).Count, "有效配置无警告");
             });
+
+            RunReadOnlyAnalysis();
+        }
+
+        private static void RunReadOnlyAnalysis()
+        {
+            Run("A01", delegate
+            {
+                string existing = CasePath("analysis-existing.exe");
+                File.WriteAllText(existing, "probe");
+                string existingJson = JsonPath(existing);
+                string missingJson = JsonPath(CasePath("analysis-missing-folder"));
+                ToolboxConfig config = LoadJson(
+                    "{\"categories\":[{\"name\":\"一\",\"tools\":[" +
+                    "{\"name\":\"存在\",\"type\":\"file\",\"path\":\"" + existingJson + "\"}," +
+                    "{\"name\":\"缺失\",\"type\":\"folder\",\"path\":\"" + missingJson + "\"}]}," +
+                    "{\"name\":\"二\",\"tools\":[" +
+                    "{\"name\":\"再次存在\",\"type\":\"file\",\"path\":\"" + existingJson + "\"}]}]}");
+                ToolboxAnalysisResult result = ToolboxAnalysis.Analyze(config, caseDirectory);
+                Equal(3, result.TotalTargets, "分析目标总数");
+                Equal(1, result.MissingCount, "分析缺失数");
+                Equal(ToolAnalysisStatus.Present, result.Items[0].Status, "存在文件状态");
+                Equal(ToolAnalysisStatus.Missing, result.Items[1].Status, "缺失目录状态");
+                Equal(2, result.Items[2].Tool.CategoryIndex, "分析分类来源");
+                Equal("二", result.Items[2].Tool.Category, "分析分类名称");
+            });
+
+            Run("A02", delegate
+            {
+                string directory = CasePath("analysis-auto-directory");
+                Directory.CreateDirectory(directory);
+                ToolboxConfig config = LoadJson(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"目录\",\"path\":\"" + JsonPath(directory) + "\"}," +
+                    "{\"name\":\"缺失\",\"path\":\"analysis-auto-missing.exe\"}," +
+                    "{\"name\":\"URI\",\"path\":\"ms-settings:display\"}]}]}");
+                ToolboxAnalysisResult result = ToolboxAnalysis.Analyze(config, caseDirectory);
+                Equal(ToolTargetType.Folder, result.Items[0].Target.Type, "auto 存在目录");
+                Equal(ToolTargetType.File, result.Items[1].Target.Type, "auto 缺失路径");
+                Equal(ToolAnalysisStatus.UriNotChecked, result.Items[2].Status, "URI 状态");
+                Equal(1, result.MissingCount, "URI 不计缺失");
+            });
+
+            Run("A03", delegate
+            {
+                ToolboxConfig config = LoadJson(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"坏路径\",\"type\":\"file\",\"path\":\"bad\\u0000path\"}," +
+                    "{\"name\":\"URI\",\"type\":\"uri\",\"path\":\"ms-settings:display\"}]}]}");
+                ToolboxAnalysisResult result = ToolboxAnalysis.Analyze(config, caseDirectory);
+                Equal(ToolAnalysisStatus.InvalidTarget, result.Items[0].Status, "无效目标状态");
+                Equal(ToolAnalysisStatus.UriNotChecked, result.Items[1].Status, "后续目标继续分析");
+                Equal(0, result.MissingCount, "无效目标不计缺失");
+                Contains("本地路径无效", result.Items[0].ErrorMessage, "无效目标原因");
+            });
+
+            Run("A04", delegate
+            {
+                string suffix = Guid.NewGuid().ToString("N");
+                string first = "UNICHER_MISSING_A_" + suffix;
+                string second = "UNICHER_MISSING_B_" + suffix;
+                ToolboxConfig config = LoadJson(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"一个变量\",\"path\":\"%" + first + "%/missing.exe\"}," +
+                    "{\"name\":\"多个变量\",\"path\":\"%" + first + "%/%" + second +
+                    "%/%" + first.ToLowerInvariant() + "%/missing.exe\"}]}]}");
+                ToolboxAnalysisResult result = ToolboxAnalysis.Analyze(config, caseDirectory);
+                Equal(2, result.EnvironmentVariableIssueCount, "环境变量问题按工具计数");
+                Equal(0, result.MissingCount, "未展开目标不计缺失");
+                Equal(ToolAnalysisStatus.UndefinedEnvironmentVariable, result.Items[0].Status, "未定义变量状态");
+                Equal(1, result.Items[0].MissingEnvironmentVariables.Count, "单个变量名");
+                Equal(2, result.Items[1].MissingEnvironmentVariables.Count, "变量名忽略大小写去重");
+                Equal(first, result.Items[0].MissingEnvironmentVariables[0], "未定义变量名称");
+            });
+
+            Run("A05", delegate
+            {
+                string name = "UNICHER_DEFINED_" + Guid.NewGuid().ToString("N");
+                string previous = Environment.GetEnvironmentVariable(name);
+                try
+                {
+                    Environment.SetEnvironmentVariable(name, caseDirectory);
+                    ToolboxConfig config = LoadJson(
+                        "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                        "{\"name\":\"目录\",\"type\":\"folder\",\"path\":\"%" + name + "%\"}]}]}");
+                    ToolboxAnalysisResult result = ToolboxAnalysis.Analyze(config, caseDirectory);
+                    Equal(ToolAnalysisStatus.Present, result.Items[0].Status, "已定义变量状态");
+                    Equal(0, result.EnvironmentVariableIssueCount, "已定义变量无问题");
+                }
+                finally
+                {
+                    Environment.SetEnvironmentVariable(name, previous);
+                }
+            });
+
+            Run("A06", delegate
+            {
+                string suffix = Guid.NewGuid().ToString("N");
+                ToolboxConfig config = LoadJson(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"URI\",\"type\":\"uri\"," +
+                    "\"path\":\"custom-tool://localhost/%UNICHER_URI_" + suffix + "%\"}," +
+                    "{\"name\":\"目录\",\"type\":\"folder\",\"path\":\".\"," +
+                    "\"arguments\":\"%UNICHER_ARGUMENT_" + suffix + "%\"}]}]}");
+                ToolboxAnalysisResult result = ToolboxAnalysis.Analyze(config, caseDirectory);
+                Equal(ToolAnalysisStatus.UriNotChecked, result.Items[0].Status, "URI 不检查变量");
+                Equal(ToolAnalysisStatus.Present, result.Items[1].Status, "参数不检查变量");
+                Equal(0, result.EnvironmentVariableIssueCount, "URI 与参数变量跳过");
+            });
+
+            Run("A07", delegate
+            {
+                ToolboxConfig config = LoadJson(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"一\",\"path\":\"analysis-duplicate-missing.exe\"}," +
+                    "{\"name\":\"二\",\"path\":\"analysis-duplicate-missing.exe\"}]}]}");
+                List<ToolboxDiagnostic> warnings = ToolboxDiagnostics.Analyze(config, caseDirectory);
+                ToolboxAnalysisResult result = ToolboxAnalysis.Analyze(config, caseDirectory);
+                Equal(1, WarningCount(warnings, ToolboxDiagnosticCode.DuplicateToolPath), "重复诊断保持原规则");
+                Equal(2, result.TotalTargets, "重复工具均保留");
+                Equal(2, result.MissingCount, "缺失统计按工具项计数");
+            });
+
+            Run("A08", delegate
+            {
+                ToolboxConfig config = LoadJson(
+                    "{\"categories\":[{\"name\":\"旧\",\"tools\":[" +
+                    "{\"name\":\"工具\",\"path\":\"tool.exe\"}]}]}");
+                ToolItem original = config.FlattenTools()[0];
+                string snippet = ToolJsonSnippet.Serialize(original);
+                ToolItem copy = LoadJson(
+                    "{\"categories\":[{\"name\":\"副本\",\"tools\":[" + snippet + "]}]}")
+                    .FlattenTools()[0];
+                Equal(original.Name, copy.Name, "JSON 名称往返");
+                Equal(original.Path, copy.Path, "JSON 路径往返");
+                Equal("auto", copy.Type, "JSON 保留规范化类型");
+                Equal(false, copy.Admin, "JSON 默认 admin");
+                Equal(string.Empty, copy.Arguments, "JSON 默认 arguments");
+                Equal(string.Empty, copy.Note, "JSON 默认 note");
+                True(snippet.IndexOf("Category", StringComparison.Ordinal) < 0, "JSON 不含界面分类属性");
+            });
+
+            Run("A09", delegate
+            {
+                ToolItem original = Tool("中文 \"名称\"", "file", "D:/目录/tool.exe");
+                original.Note = "第一行\r\n第二行 \\ \"引号\"";
+                original.Arguments = "/c \"hello world\"";
+                string snippet = ToolJsonSnippet.Serialize(original);
+                ToolItem copy = LoadJson(
+                    "{\"categories\":[{\"name\":\"副本\",\"tools\":[" + snippet + "]}]}")
+                    .FlattenTools()[0];
+                Equal(original.Name, copy.Name, "JSON 中文引号往返");
+                Equal(original.Path, copy.Path, "JSON 中文路径往返");
+                Equal(original.Note, copy.Note, "JSON 换行转义往返");
+                Equal(original.Arguments, copy.Arguments, "JSON 参数转义往返");
+            });
+
+            Run("A10", delegate
+            {
+                string path = NewJsonPath();
+                WriteJson(path,
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"目录\",\"type\":\"folder\",\"path\":\".\"}]}]}",
+                    false);
+                byte[] before = File.ReadAllBytes(path);
+                int fileCount = Directory.GetFiles(caseDirectory).Length;
+                ToolboxConfig config = ToolboxConfig.Load(path);
+                ToolboxAnalysisResult result = ToolboxAnalysis.Analyze(config, caseDirectory);
+                string snippet = ToolJsonSnippet.Serialize(result.Items[0].Tool);
+                byte[] after = File.ReadAllBytes(path);
+                Equal(before.Length, after.Length, "分析配置字节长度不变");
+                for (int index = 0; index < before.Length; index++)
+                {
+                    Equal(before[index], after[index], "分析配置字节不变");
+                }
+                Equal(fileCount, Directory.GetFiles(caseDirectory).Length, "分析不生成文件");
+                True(snippet.Length > 0, "内存 JSON 已生成");
+            });
         }
 
         private static void RunLaunchErrorClassification()

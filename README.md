@@ -31,7 +31,8 @@ Unicher 是个人使用的 Windows 通用启动器，名称取自 **Universal La
 
 ## 验证
 
-- 运行 `tests\run-core.cmd`，执行 50 项核心回归。
-- 运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\UiDiagnostics.ps1`，执行诊断窗口检查并生成截图。
+- 运行 `tests\run-core.cmd`，执行 60 项核心回归。
+- 运行 `tests\run-analysis-ui.cmd`，执行 3 项进程内分析窗口检查；系统剪贴板不可用时会明确输出 `SKIP`，不计为真实复制通过。
+- 运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\UiDiagnostics.ps1`，执行 8 项真实窗口检查，并生成主窗口和只读分析窗口截图。
 
-自动检查不能替代 UAC、真实 Shell 关联、完整 DPI、第三方工具和候选观察等人工系统验收；截图也需人工复核。
+自动检查不能替代 UAC、真实 Shell 关联、完整 DPI、第三方工具和候选观察等人工系统验收；截图和外部编辑器中的剪贴板内容也需人工复核。
