@@ -20,7 +20,8 @@ if not exist "tests\.bin" mkdir "tests\.bin"
   /reference:System.Runtime.Serialization.dll ^
   "tests\CoreRegression.cs" ^
   "src\ToolboxConfig.cs" ^
-  "src\ToolLauncher.cs"
+  "src\ToolLauncher.cs" ^
+  "src\ToolboxAnalysis.cs"
 if errorlevel 1 goto test_failed
 
 "tests\.bin\unicher-core-regression.exe"

@@ -90,6 +90,28 @@ public static class UnicherUiTestNative
         EnumChildWindows(parent, callback, IntPtr.Zero);
         return longest;
     }
+
+    public static string GetLongestTextByClassPart(IntPtr parent, string expectedClassPart)
+    {
+        string longest = string.Empty;
+        EnumWindowsProc callback = delegate(IntPtr hWnd, IntPtr lParam)
+        {
+            StringBuilder className = new StringBuilder(256);
+            GetClassName(hWnd, className, className.Capacity);
+            if (className.ToString().IndexOf(expectedClassPart, StringComparison.Ordinal) >= 0)
+            {
+                StringBuilder text = new StringBuilder(32768);
+                GetWindowText(hWnd, text, text.Capacity);
+                if (text.Length > longest.Length)
+                {
+                    longest = text.ToString();
+                }
+            }
+            return true;
+        };
+        EnumChildWindows(parent, callback, IntPtr.Zero);
+        return longest;
+    }
 }
 "@
 
@@ -158,6 +180,50 @@ function Wait-MainWindow {
         Start-Sleep -Milliseconds 50
     }
     throw "等待主窗口超时。"
+}
+
+function Wait-OwnedWindow {
+    param(
+        [int]$ProcessId,
+        [string]$Title,
+        [int]$Attempts = 200
+    )
+
+    for ($attempt = 0; $attempt -lt $Attempts; $attempt++) {
+        $window = [UnicherUiTestNative]::FindWindow([NullString]::Value, $Title)
+        if ($window -ne [IntPtr]::Zero) {
+            $ownerPid = 0
+            [void][UnicherUiTestNative]::GetWindowThreadProcessId($window, [ref]$ownerPid)
+            if ($ownerPid -eq $ProcessId) {
+                return $window
+            }
+        }
+        Start-Sleep -Milliseconds 50
+    }
+    throw "等待进程窗口超时：$Title"
+}
+
+function Open-AnalysisWindow {
+    param(
+        [System.Diagnostics.Process]$Process,
+        [IntPtr]$MainWindow
+    )
+
+    Send-Key $MainWindow 0x75
+    return Wait-OwnedWindow $Process.Id "只读配置分析"
+}
+
+function Close-OwnedWindow {
+    param([IntPtr]$Window)
+
+    [void][UnicherUiTestNative]::PostMessage($Window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    for ($attempt = 0; $attempt -lt 100; $attempt++) {
+        if (-not [UnicherUiTestNative]::IsWindow($Window)) {
+            return
+        }
+        Start-Sleep -Milliseconds 50
+    }
+    throw "窗口未能关闭。"
 }
 
 function Assert-Contains {
@@ -234,9 +300,11 @@ New-Item -ItemType Directory -Path $caseDirectory -Force | Out-Null
 $candidateExe = Join-Path $caseDirectory "unicher.exe"
 $configPath = Join-Path $caseDirectory "toolbox.json"
 $screenshotPath = Join-Path $PSScriptRoot ".bin\ui-inspection.png"
+$analysisScreenshotPath = Join-Path $PSScriptRoot ".bin\analysis-inspection.png"
 Copy-Item -LiteralPath $resolvedExe -Destination $candidateExe
 $process = $null
 $passed = 0
+$missingVariable = "UNICHER_UI_ANALYSIS_" + [Guid]::NewGuid().ToString("N")
 
 $warningConfig = @'
 {"categories":[{"name":"一","tools":[
@@ -244,6 +312,13 @@ $warningConfig = @'
 {"name":"同名","type":"folder","path":".","arguments":"/x"}
 ]}]}
 '@
+$analysisConfig = @"
+{"categories":[{"name":"分析","tools":[
+{"name":"缺失文件","type":"file","path":"missing-analysis.exe"},
+{"name":"变量目标","type":"folder","path":"%$missingVariable%/tools"},
+{"name":"设置","type":"uri","path":"ms-settings:display"}
+]}]}
+"@
 $missingConfig = @'
 {"categories":[{"name":"系统","tools":[
 {"name":"缺失工具","type":"file","path":"missing.exe"}
@@ -280,6 +355,36 @@ try {
     if ($InspectOnly) {
         return
     }
+
+    $analysisWindow = Open-AnalysisWindow $process $mainWindow
+    $analysisSummary = [UnicherUiTestNative]::GetLongestTextByClassPart($analysisWindow, ".STATIC.")
+    foreach ($expected in @("目标：2", "本地缺失：0", "环境变量问题：0", "配置诊断：4")) {
+        Assert-Contains $analysisSummary $expected "分析汇总"
+    }
+    $passed++
+    Write-Output "PASS UI07 F6 打开分析窗口并核对统计"
+    Close-OwnedWindow $analysisWindow
+
+    Write-Config $configPath $analysisConfig
+    $analysisWindow = Open-AnalysisWindow $process $mainWindow
+    $analysisSummary = [UnicherUiTestNative]::GetLongestTextByClassPart($analysisWindow, ".STATIC.")
+    Assert-Contains $analysisSummary "目标：2" "未重载时保持配置快照"
+    Assert-Contains $analysisSummary "配置诊断：4" "未重载时保持诊断快照"
+    $passed++
+    Write-Output "PASS UI08 外部修改后未按 F5 仍分析旧快照"
+    Close-OwnedWindow $analysisWindow
+
+    Send-Key $mainWindow 0x74 -WaitForCompletion
+    $analysisWindow = Open-AnalysisWindow $process $mainWindow
+    $analysisSummary = [UnicherUiTestNative]::GetLongestTextByClassPart($analysisWindow, ".STATIC.")
+    foreach ($expected in @("目标：3", "本地缺失：1", "环境变量问题：1", "配置诊断：0")) {
+        Assert-Contains $analysisSummary $expected "重载后分析汇总"
+    }
+    Save-MainWindowScreenshot $analysisWindow $analysisScreenshotPath
+    $passed++
+    Write-Output "PASS UI09 F5 后分析缺失、环境变量和 URI 目标"
+    Write-Output "VISUAL UI09 只读分析窗口截图：$analysisScreenshotPath"
+    Close-OwnedWindow $analysisWindow
 
     Write-Config $configPath $missingConfig
     Send-Key $mainWindow 0x74 -WaitForCompletion
@@ -331,7 +436,7 @@ try {
     $passed++
     Write-Output "PASS UI06 未生成日志或缓存文件"
 
-    Write-Output "UI diagnostics: $passed passed, 0 failed; UI02 requires visual review."
+    Write-Output "UI diagnostics: $passed passed, 0 failed; UI02 and UI09 require visual review."
 }
 finally {
     if ($process -ne $null -and -not $process.HasExited) {
