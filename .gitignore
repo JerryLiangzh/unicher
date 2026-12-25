@@ -1,6 +1,7 @@
 # output
 
 dist/
+tests/.bin/
 
 # document
 
