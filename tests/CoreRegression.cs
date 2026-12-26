@@ -36,6 +36,7 @@ namespace unicher
             try
             {
                 RunConfigurationBaseline();
+                RunToolMetadata();
                 RunTargetBaseline();
                 RunDiagnostics();
                 RunLaunchErrorClassification();
@@ -167,6 +168,142 @@ namespace unicher
                     "{\"categories\":[{\"name\":\"BOM\",\"tools\":[]}]}",
                     true);
                 Equal("BOM", ToolboxConfig.Load(path).Categories[0].Name, "BOM 配置");
+            });
+        }
+
+        private static void RunToolMetadata()
+        {
+            Run("M01", delegate
+            {
+                ToolboxConfig config = LoadJson(
+                    "{\"categories\":[{\"name\":\"旧\",\"tools\":[" +
+                    "{\"name\":\"工具\",\"path\":\"tool.exe\"}]}]}");
+                ToolItem tool = config.Categories[0].Tools[0];
+                Equal(string.Empty, tool.Version, "缺省 version");
+                Equal(string.Empty, tool.Source, "缺省 source");
+                Equal(string.Empty, tool.Sha256, "缺省 sha256");
+                Equal(0, tool.Tags.Count, "缺省 tags");
+            });
+
+            Run("M02", delegate
+            {
+                string hash = new string('A', 64);
+                ToolboxConfig config = LoadJson(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\"tool.exe\"," +
+                    "\"version\":\"1.2.3\",\"source\":\"官网 手动下载\"," +
+                    "\"sha256\":\"" + hash + "\"," +
+                    "\"tags\":[\" 硬件 \",\"CPU\",\"cpu\",\"\",\"  \"]}]}]}");
+                ToolItem tool = config.Categories[0].Tools[0];
+                Equal("1.2.3", tool.Version, "version 保留");
+                Equal("官网 手动下载", tool.Source, "source 保留");
+                Equal(hash, tool.Sha256, "sha256 保留");
+                Equal(2, tool.Tags.Count, "tags 去空去重");
+                Equal("硬件", tool.Tags[0], "tags 首项去除空白");
+                Equal("CPU", tool.Tags[1], "tags 保留首次写法");
+            });
+
+            Run("M03", delegate
+            {
+                ToolboxConfigException ex = ExpectConfigError(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\"tool.exe\",\"sha256\":\"abc\"}]}]}");
+                Equal("sha256", ex.Field, "非法 sha256 字段");
+                Equal(1, ex.CategoryIndex, "非法 sha256 分类序号");
+                Equal(1, ex.ToolIndex, "非法 sha256 工具序号");
+            });
+
+            Run("M04", delegate
+            {
+                ToolItem tool = Tool("CPU 工具", "file", "tool.exe");
+                tool.Version = "9.9.9";
+                tool.Source = "内部来源";
+                tool.Tags = new List<string> { "硬件", "CPU", "Benchmark" };
+                True(ToolboxSearch.MatchesQuery(tool, "cpu"), "tags 忽略大小写搜索");
+                True(ToolboxSearch.MatchesQuery(tool, "硬件"), "tags 中文搜索");
+                True(!ToolboxSearch.MatchesQuery(tool, "显卡"), "tags 不命中");
+                True(!ToolboxSearch.MatchesQuery(tool, "9.9.9"), "version 不参与搜索");
+                True(!ToolboxSearch.MatchesQuery(tool, "内部来源"), "source 不参与搜索");
+            });
+
+            Run("M05", delegate
+            {
+                string file = CasePath("hash-known.txt");
+                File.WriteAllText(file, "hello", new UTF8Encoding(false));
+                string expected = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+                ToolItem tool = Tool("哈希工具", "file", file);
+                tool.Sha256 = expected;
+
+                ToolHashVerificationResult match = ToolHashVerifier.Verify(tool, caseDirectory);
+                Equal(ToolHashVerificationStatus.Match, match.Status, "SHA-256 匹配状态");
+                Equal(expected.ToUpperInvariant(), match.ActualSha256, "SHA-256 实际值");
+
+                tool.Sha256 = new string('0', 64);
+                ToolHashVerificationResult mismatch = ToolHashVerifier.Verify(tool, caseDirectory);
+                Equal(ToolHashVerificationStatus.Mismatch, mismatch.Status, "SHA-256 不匹配状态");
+                Equal(expected.ToUpperInvariant(), mismatch.ActualSha256, "不匹配仍返回实际值");
+
+                tool.Sha256 = string.Empty;
+                ToolHashVerificationResult missingExpected = ToolHashVerifier.Verify(tool, caseDirectory);
+                Equal(
+                    ToolHashVerificationStatus.MissingExpectedHash,
+                    missingExpected.Status,
+                    "未填预期哈希不读取目标");
+
+                tool.Sha256 = "not-a-hash";
+                ToolHashVerificationResult invalidExpected = ToolHashVerifier.Verify(tool, caseDirectory);
+                Equal(
+                    ToolHashVerificationStatus.InvalidExpectedHash,
+                    invalidExpected.Status,
+                    "非法预期哈希");
+
+                ToolItem missingFile = Tool("缺失哈希", "file", CasePath("hash-missing.exe"));
+                missingFile.Sha256 = expected;
+                Equal(
+                    ToolHashVerificationStatus.FileNotFound,
+                    ToolHashVerifier.Verify(missingFile, caseDirectory).Status,
+                    "缺失文件哈希状态");
+
+                ToolItem folder = Tool("目录哈希", "folder", ".");
+                folder.Sha256 = expected;
+                Equal(
+                    ToolHashVerificationStatus.UnsupportedTarget,
+                    ToolHashVerifier.Verify(folder, caseDirectory).Status,
+                    "目录不支持哈希核对");
+
+                ToolItem uri = Tool("URI 哈希", "uri", "ms-settings:display");
+                uri.Sha256 = expected;
+                Equal(
+                    ToolHashVerificationStatus.UnsupportedTarget,
+                    ToolHashVerifier.Verify(uri, caseDirectory).Status,
+                    "URI 不支持哈希核对");
+            });
+
+            Run("M06", delegate
+            {
+                string file = CasePath("hash-read-failed.txt");
+                File.WriteAllText(file, "locked", new UTF8Encoding(false));
+                ToolItem tool = Tool("占用哈希", "file", file);
+                tool.Sha256 = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+                using (FileStream stream = new FileStream(
+                    file, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    Equal(
+                        ToolHashVerificationStatus.ReadFailed,
+                        ToolHashVerifier.Verify(tool, caseDirectory).Status,
+                        "占用文件读取失败");
+                }
+            });
+
+            Run("M07", delegate
+            {
+                string missing = CasePath("hash-not-read-at-load.exe");
+                ToolboxConfig config = LoadJson(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\"" + JsonPath(missing) + "\"," +
+                    "\"sha256\":\"" + new string('1', 64) + "\"}]}]}");
+                Equal(64, config.Categories[0].Tools[0].Sha256.Length, "加载配置不计算哈希");
+                True(!File.Exists(missing), "加载配置不创建目标文件");
             });
         }
 
@@ -813,6 +950,10 @@ namespace unicher
                 tool.Admin = true;
                 tool.Arguments = "/c \"hello world\"";
                 tool.Note = "第一行\r\n第二行 \\ \"引号\"";
+                tool.Version = "2.0.1";
+                tool.Source = "内部 来源";
+                tool.Sha256 = new string('B', 64);
+                tool.Tags = new List<string> { "硬件", "CPU" };
                 ToolboxConfigStore.Save(edited, ToolboxConfigStore.Load(dir));
                 ToolItem loaded = ToolboxConfig.Load(
                     Path.Combine(dir, "toolbox.json")).FlattenTools()[0];
@@ -822,6 +963,12 @@ namespace unicher
                 Equal(true, loaded.Admin, "admin 往返");
                 Equal("/c \"hello world\"", loaded.Arguments, "参数往返");
                 Equal("第一行\r\n第二行 \\ \"引号\"", loaded.Note, "说明往返");
+                Equal("2.0.1", loaded.Version, "version 往返");
+                Equal("内部 来源", loaded.Source, "source 往返");
+                Equal(new string('B', 64), loaded.Sha256, "sha256 往返");
+                Equal(2, loaded.Tags.Count, "tags 数量往返");
+                Equal("硬件", loaded.Tags[0], "tags 首项往返");
+                Equal("CPU", loaded.Tags[1], "tags 次项往返");
             });
 
             Run("W04", delegate
@@ -887,14 +1034,14 @@ namespace unicher
                 string path = Path.Combine(dir, "toolbox.json");
                 WriteJson(path,
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
-                    "{\"name\":\"T\",\"path\":\".\",\"tags\":[\"x\"]}]}]}", false);
+                    "{\"name\":\"T\",\"path\":\".\",\"futureField\":[\"x\"]}]}]}", false);
                 byte[] before = File.ReadAllBytes(path);
                 ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
                 ToolboxSaveException ex = ExpectSaveError(
                     SingleCategoryConfig("A", Tool("T", "folder", ".")), snapshot);
                 Equal(ToolboxSaveErrorKind.UnknownField, ex.Kind, "未知字段阻断");
                 Equal(1, ex.UnknownFields.Count, "未知字段数量");
-                Equal("categories[1].tools[1].tags", ex.UnknownFields[0], "未知字段位置");
+                Equal("categories[1].tools[1].futureField", ex.UnknownFields[0], "未知字段位置");
                 AssertFileBytes(before, path, "未知字段原配置不变");
             });
 
@@ -979,10 +1126,10 @@ namespace unicher
             {
                 List<string> unknown = ScanFields(
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
-                    "{\"name\":\"T\",\"path\":\".\",\"extra\":1,\"tags\":[\"x\",\"y\"]}]}]}");
+                    "{\"name\":\"T\",\"path\":\".\",\"extra\":1,\"futureTags\":[\"x\",\"y\"]}]}]}");
                 Equal(2, unknown.Count, "工具级未知字段数");
                 Equal("categories[1].tools[1].extra", unknown[0], "extra 位置");
-                Equal("categories[1].tools[1].tags", unknown[1], "tags 位置");
+                Equal("categories[1].tools[1].futureTags", unknown[1], "futureTags 位置");
             });
 
             Run("UF02", delegate
@@ -1009,7 +1156,8 @@ namespace unicher
                 List<string> unknown = ScanFields(
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
                     "{\"name\":\"T\",\"path\":\".\",\"type\":\"folder\",\"admin\":false," +
-                    "\"arguments\":\"\",\"note\":\"\"}]}]}");
+                    "\"arguments\":\"\",\"note\":\"\",\"version\":\"1.0\"," +
+                    "\"source\":\"来源\",\"sha256\":\"\",\"tags\":[\"x\"]}]}]}");
                 Equal(0, unknown.Count, "已知字段不误报");
             });
 
@@ -1265,6 +1413,10 @@ namespace unicher
             tool.Path = path;
             tool.Arguments = string.Empty;
             tool.Note = string.Empty;
+            tool.Version = string.Empty;
+            tool.Source = string.Empty;
+            tool.Sha256 = string.Empty;
+            tool.Tags = new List<string>();
             return tool;
         }
 

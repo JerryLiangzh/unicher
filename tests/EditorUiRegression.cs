@@ -40,6 +40,8 @@ namespace unicher
                 Run("EU10", VerifyImportAndSaveReusesSavePath);
                 Run("EU11", VerifyCopyJsonAfterEditingImportedTool);
                 Run("EU12", VerifyImportSaveGateFailure);
+                Run("EU13", VerifyMetadataEditAndSave);
+                Run("EU14", VerifyInvalidHashBlocksApply);
             }
             finally
             {
@@ -140,7 +142,7 @@ namespace unicher
             string dir = NewCaseDirectory("eu04");
             string path = WriteExternalConfig(dir,
                 "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
-                "{\"name\":\"T\",\"path\":\".\",\"tags\":[\"x\"]}]}]}");
+                "{\"name\":\"T\",\"path\":\".\",\"futureField\":[\"x\"]}]}]}");
             byte[] before = File.ReadAllBytes(path);
 
             using (ConfigEditorForm form = NewEditor(dir))
@@ -152,7 +154,7 @@ namespace unicher
 
                 Label status = FindByName<Label>(form, "statusLabel");
                 Contains("阻断", status.Text, "未知字段阻断提示");
-                Contains("tags", status.Text, "未知字段列出位置");
+                Contains("futureField", status.Text, "未知字段列出位置");
                 True(form.Visible, "未知字段阻断后编辑器保持打开");
                 FindByName<Button>(form, "cancelButton").PerformClick();
                 Application.DoEvents();
@@ -440,6 +442,10 @@ namespace unicher
 
                 FindByName<TextBox>(form, "toolNameTextBox").Text = "改名后";
                 FindByName<TextBox>(form, "toolNoteTextBox").Text = "人工备注";
+                FindByName<TextBox>(form, "toolVersionTextBox").Text = "3.4.5";
+                FindByName<TextBox>(form, "toolSourceTextBox").Text = "人工来源";
+                FindByName<TextBox>(form, "toolSha256TextBox").Text = new string('C', 64);
+                FindByName<TextBox>(form, "toolTagsTextBox").Text = "硬件\r\nCPU";
                 FindByName<Button>(form, "copyJsonButton").PerformClick();
                 Application.DoEvents();
 
@@ -459,6 +465,11 @@ namespace unicher
                     {
                         Contains("改名后", clip, "JSON 含最新名称");
                         Contains("人工备注", clip, "JSON 含最新说明");
+                        Contains("\"version\":\"3.4.5\"", clip, "JSON 含版本");
+                        Contains("\"source\":\"人工来源\"", clip, "JSON 含来源");
+                        Contains("\"sha256\":\"" + new string('C', 64) + "\"",
+                            clip, "JSON 含 SHA-256");
+                        Contains("\"tags\":[\"硬件\",\"CPU\"]", clip, "JSON 含标签");
                         True(clip.IndexOf("categories", StringComparison.Ordinal) < 0,
                             "JSON 不含外层 categories");
                     }
@@ -482,7 +493,7 @@ namespace unicher
             string dir = NewCaseDirectory("eu12");
             string path = WriteExternalConfig(dir,
                 "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
-                "{\"name\":\"T\",\"path\":\".\",\"tags\":[\"x\"]}]}]}");
+                "{\"name\":\"T\",\"path\":\".\",\"futureField\":[\"x\"]}]}]}");
             byte[] before = File.ReadAllBytes(path);
             string link = CreateImportFixtures(dir, "门禁目标.lnk", "probe.exe", string.Empty);
 
@@ -497,7 +508,7 @@ namespace unicher
 
                 Label status = FindByName<Label>(form, "statusLabel");
                 Contains("阻断", status.Text, "未知字段阻断提示");
-                Contains("tags", status.Text, "未知字段列出位置");
+                Contains("futureField", status.Text, "未知字段列出位置");
                 True(form.Visible, "阻断后编辑器保持打开");
 
                 FindByName<Button>(form, "cancelButton").PerformClick();
@@ -506,6 +517,65 @@ namespace unicher
 
             AssertFileBytes(before, path, "阻断后配置字节不变");
             True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "阻断后无临时文件");
+        }
+
+        private static void VerifyMetadataEditAndSave()
+        {
+            string dir = NewCaseDirectory("eu13");
+            WriteExternalConfig(dir,
+                "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                "{\"name\":\"T\",\"path\":\".\"}]}]}");
+            string hash = new string('D', 64);
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+                FindByName<TextBox>(form, "toolVersionTextBox").Text = "1.2.3";
+                FindByName<TextBox>(form, "toolSourceTextBox").Text = "官网手动下载";
+                FindByName<TextBox>(form, "toolSha256TextBox").Text = hash;
+                FindByName<TextBox>(form, "toolTagsTextBox").Text =
+                    " 硬件 \r\nCPU\r\ncpu\r\n\r\n";
+                FindByName<Button>(form, "applyToolButton").PerformClick();
+                Application.DoEvents();
+                FindByName<Button>(form, "saveButton").PerformClick();
+                Application.DoEvents();
+            }
+
+            ToolItem loaded = ToolboxConfigStore.Load(dir).Config.FlattenTools()[0];
+            Equal("1.2.3", loaded.Version, "编辑器保存 version");
+            Equal("官网手动下载", loaded.Source, "编辑器保存 source");
+            Equal(hash, loaded.Sha256, "编辑器保存 sha256");
+            Equal(2, loaded.Tags.Count, "编辑器保存 tags 数量");
+            Equal("硬件", loaded.Tags[0], "编辑器保存首个标签");
+            Equal("CPU", loaded.Tags[1], "编辑器标签去重");
+        }
+
+        private static void VerifyInvalidHashBlocksApply()
+        {
+            string dir = NewCaseDirectory("eu14");
+            string path = WriteExternalConfig(dir,
+                "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                "{\"name\":\"T\",\"path\":\".\"}]}]}");
+            byte[] before = File.ReadAllBytes(path);
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+                FindByName<TextBox>(form, "toolSha256TextBox").Text = "abc";
+                FindByName<Button>(form, "applyToolButton").PerformClick();
+                Application.DoEvents();
+
+                Label status = FindByName<Label>(form, "statusLabel");
+                Contains("SHA-256", status.Text, "非法 SHA-256 提示");
+                True(form.Visible, "非法 SHA-256 时编辑器保持打开");
+                FindByName<Button>(form, "cancelButton").PerformClick();
+                Application.DoEvents();
+            }
+
+            AssertFileBytes(before, path, "非法 SHA-256 未写入配置");
+            Equal(1, Directory.GetFiles(dir).Length, "非法 SHA-256 不产生额外文件");
         }
 
         private static string CreateImportFixtures(
