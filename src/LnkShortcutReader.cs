@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -81,6 +82,10 @@ namespace unicher
             tool.Admin = false;
             tool.Arguments = Arguments ?? string.Empty;
             tool.Note = string.Empty;
+            tool.Version = string.Empty;
+            tool.Source = string.Empty;
+            tool.Sha256 = string.Empty;
+            tool.Tags = new List<string>();
             return tool;
         }
     }
