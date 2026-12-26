@@ -16,7 +16,7 @@ namespace unicher
         private readonly List<ToolItem> allTools = new List<ToolItem>();
         private readonly List<ToolboxDiagnostic> configurationWarnings =
             new List<ToolboxDiagnostic>();
-        private ToolboxConfig loadedConfig;
+        private ToolboxConfigSnapshot loadedSnapshot;
 
         private TextBox searchTextBox;
         private ListBox categoryListBox;
@@ -27,7 +27,7 @@ namespace unicher
         public MainForm()
         {
             baseDirectory = AppDomain.CurrentDomain.BaseDirectory;
-            configPath = Path.Combine(baseDirectory, "toolbox.json");
+            configPath = Path.Combine(baseDirectory, ToolboxConfigStore.ConfigFileName);
 
             InitializeWindow();
             BuildInterface();
@@ -178,9 +178,13 @@ namespace unicher
 
             MenuStrip mainMenu = new MenuStrip();
             ToolStripMenuItem configurationMenu = new ToolStripMenuItem("配置(&C)");
+            ToolStripMenuItem editItem = new ToolStripMenuItem("编辑配置(&E)...");
+            editItem.ShortcutKeys = Keys.F7;
+            editItem.Click += delegate { ShowConfigEditor(); };
             ToolStripMenuItem analysisItem = new ToolStripMenuItem("只读配置分析(&A)...");
             analysisItem.ShortcutKeys = Keys.F6;
             analysisItem.Click += delegate { ShowConfigurationAnalysis(); };
+            configurationMenu.DropDownItems.Add(editItem);
             configurationMenu.DropDownItems.Add(analysisItem);
             mainMenu.Items.Add(configurationMenu);
             MainMenuStrip = mainMenu;
@@ -191,15 +195,15 @@ namespace unicher
         {
             try
             {
-                ToolboxConfig config = ToolboxConfig.Load(configPath);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(baseDirectory);
                 List<ToolboxDiagnostic> warnings =
-                    ToolboxDiagnostics.Analyze(config, baseDirectory);
+                    ToolboxDiagnostics.Analyze(snapshot.Config, baseDirectory);
                 allTools.Clear();
-                allTools.AddRange(config.FlattenTools());
-                loadedConfig = config;
+                allTools.AddRange(snapshot.Config.FlattenTools());
+                loadedSnapshot = snapshot;
                 configurationWarnings.Clear();
                 configurationWarnings.AddRange(warnings);
-                PopulateCategories(config);
+                PopulateCategories(snapshot.Config);
                 RefreshToolList();
                 if (warnings.Count > 0)
                 {
@@ -218,15 +222,18 @@ namespace unicher
 
         private void HandleConfigurationLoadFailure(string message)
         {
-            loadedConfig = null;
+            loadedSnapshot = null;
             allTools.Clear();
             configurationWarnings.Clear();
             PopulateCategories(null);
             RefreshToolList();
             statusLabel.Text = "配置加载失败";
+            string location = File.Exists(configPath) || Directory.Exists(configPath)
+                ? "配置文件：" + configPath
+                : "配置来源：内置默认模板（未找到 " + configPath + "）";
             MessageBox.Show(
                 this,
-                message + "\r\n\r\n配置文件：" + configPath,
+                message + "\r\n\r\n" + location,
                 "配置加载失败",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
@@ -235,12 +242,34 @@ namespace unicher
         private void ShowConfigurationAnalysis()
         {
             using (ConfigAnalysisForm form = new ConfigAnalysisForm(
-                configPath,
+                loadedSnapshot,
                 baseDirectory,
-                loadedConfig,
                 configurationWarnings))
             {
                 form.ShowDialog(this);
+            }
+        }
+
+        private void ShowConfigEditor()
+        {
+            if (loadedSnapshot == null)
+            {
+                MessageBox.Show(
+                    this,
+                    "配置尚未成功加载，无法打开编辑器。请先修复配置并按 F5 重新加载，" +
+                    "或删除配置文件以使用内置默认模板。",
+                    "编辑配置",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            using (ConfigEditorForm form = new ConfigEditorForm(loadedSnapshot))
+            {
+                if (form.ShowDialog(this) == DialogResult.OK)
+                {
+                    ReloadConfiguration();
+                }
             }
         }
 
@@ -335,11 +364,16 @@ namespace unicher
             string warningStatus = configurationWarnings.Count == 0
                 ? string.Empty
                 : "，发现 " + configurationWarnings.Count + " 条配置警告";
+            string sourceStatus = loadedSnapshot != null &&
+                loadedSnapshot.Source == ToolboxConfigSource.EmbeddedTemplate
+                ? "；当前为内置默认模板"
+                : string.Empty;
             statusLabel.Text = string.Format(
-                "显示 {0} / {1} 个目标{2}；灰色表示本地目标不存在。F5 重新加载，Ctrl+F 搜索。",
+                "显示 {0} / {1} 个目标{2}{3}；灰色表示本地目标不存在。F5 重新加载，Ctrl+F 搜索。",
                 toolListView.Items.Count,
                 allTools.Count,
-                warningStatus);
+                warningStatus,
+                sourceStatus);
         }
 
         private ToolTarget TryResolveTarget(ToolItem tool)
@@ -537,6 +571,11 @@ namespace unicher
             else if (e.KeyCode == Keys.F6)
             {
                 ShowConfigurationAnalysis();
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.F7)
+            {
+                ShowConfigEditor();
                 e.Handled = true;
             }
             else if (e.Control && e.KeyCode == Keys.F)

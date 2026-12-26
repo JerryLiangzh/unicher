@@ -301,6 +301,7 @@ $candidateExe = Join-Path $caseDirectory "unicher.exe"
 $configPath = Join-Path $caseDirectory "toolbox.json"
 $screenshotPath = Join-Path $PSScriptRoot ".bin\ui-inspection.png"
 $analysisScreenshotPath = Join-Path $PSScriptRoot ".bin\analysis-inspection.png"
+$editorScreenshotPath = Join-Path $PSScriptRoot ".bin\editor-inspection.png"
 Copy-Item -LiteralPath $resolvedExe -Destination $candidateExe
 $process = $null
 $passed = 0
@@ -424,6 +425,14 @@ try {
     Write-Output "PASS UI05 配置错误后 F5 恢复并打开目标"
     Close-Dialog $recoveryDialog
 
+    Send-Key $mainWindow 0x76
+    $editorWindow = Wait-OwnedWindow $process.Id "编辑配置"
+    Save-MainWindowScreenshot $editorWindow $editorScreenshotPath
+    $passed++
+    Write-Output "PASS UI10 F7 打开配置编辑器"
+    Write-Output "VISUAL UI10 配置编辑器截图：$editorScreenshotPath"
+    Close-OwnedWindow $editorWindow
+
     [void][UnicherUiTestNative]::PostMessage($mainWindow, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (-not $process.WaitForExit(5000)) {
         throw "测试窗口未能正常关闭。"
@@ -436,7 +445,7 @@ try {
     $passed++
     Write-Output "PASS UI06 未生成日志或缓存文件"
 
-    Write-Output "UI diagnostics: $passed passed, 0 failed; UI02 and UI09 require visual review."
+    Write-Output "UI diagnostics: $passed passed, 0 failed; UI02, UI09 and UI10 require visual review."
 }
 finally {
     if ($process -ne $null -and -not $process.HasExited) {
