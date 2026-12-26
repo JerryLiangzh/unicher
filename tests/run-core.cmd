@@ -15,13 +15,15 @@ if not exist "tests\.bin" mkdir "tests\.bin"
   /optimize+ ^
   /codepage:65001 ^
   /out:"tests\.bin\unicher-core-regression.exe" ^
+  /resource:toolbox.json,unicher.toolbox.json ^
   /reference:System.dll ^
   /reference:System.Core.dll ^
   /reference:System.Runtime.Serialization.dll ^
   "tests\CoreRegression.cs" ^
   "src\ToolboxConfig.cs" ^
   "src\ToolLauncher.cs" ^
-  "src\ToolboxAnalysis.cs"
+  "src\ToolboxAnalysis.cs" ^
+  "src\ToolboxConfigStore.cs"
 if errorlevel 1 goto test_failed
 
 "tests\.bin\unicher-core-regression.exe"

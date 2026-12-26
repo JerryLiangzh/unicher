@@ -121,20 +121,57 @@ namespace unicher
 
         public static ToolboxConfig Load(string path)
         {
+            return Parse(ReadConfigBytes(path));
+        }
+
+        internal static byte[] ReadConfigBytes(string path)
+        {
             try
             {
-                DataContractJsonSerializer serializer =
-                    new DataContractJsonSerializer(typeof(ToolboxConfig));
-                ToolboxConfig config;
-
                 using (FileStream stream = new FileStream(
                     path,
                     FileMode.Open,
                     FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete))
+                using (MemoryStream memory = new MemoryStream())
                 {
-                    EnsureNoTrailingCommas(stream);
-                    SkipUtf8Bom(stream);
+                    stream.CopyTo(memory);
+                    return memory.ToArray();
+                }
+            }
+            catch (IOException ex)
+            {
+                throw new ToolboxConfigException(
+                    ConfigErrorKind.Read,
+                    "无法读取配置文件，请确认文件存在且路径正确。",
+                    ex);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new ToolboxConfigException(
+                    ConfigErrorKind.Read,
+                    "没有权限读取配置文件。",
+                    ex);
+            }
+        }
+
+        public static ToolboxConfig Parse(byte[] bytes)
+        {
+            if (bytes == null)
+            {
+                throw new ArgumentNullException("bytes");
+            }
+
+            try
+            {
+                EnsureNoTrailingCommas(bytes);
+                DataContractJsonSerializer serializer =
+                    new DataContractJsonSerializer(typeof(ToolboxConfig));
+                ToolboxConfig config;
+                int bomLength = GetUtf8BomLength(bytes);
+                using (MemoryStream stream = new MemoryStream(
+                    bytes, bomLength, bytes.Length - bomLength, false))
+                {
                     config = serializer.ReadObject(stream) as ToolboxConfig;
                 }
 
@@ -160,19 +197,21 @@ namespace unicher
                     "配置 JSON 格式不正确，请检查语法。",
                     ex);
             }
-            catch (IOException ex)
+        }
+
+        public static byte[] Serialize(ToolboxConfig config)
+        {
+            if (config == null)
             {
-                throw new ToolboxConfigException(
-                    ConfigErrorKind.Read,
-                    "无法读取配置文件，请确认文件存在且路径正确。",
-                    ex);
+                throw new ArgumentNullException("config");
             }
-            catch (UnauthorizedAccessException ex)
+
+            DataContractJsonSerializer serializer =
+                new DataContractJsonSerializer(typeof(ToolboxConfig));
+            using (MemoryStream stream = new MemoryStream())
             {
-                throw new ToolboxConfigException(
-                    ConfigErrorKind.Read,
-                    "没有权限读取配置文件。",
-                    ex);
+                serializer.WriteObject(stream, config);
+                return stream.ToArray();
             }
         }
 
@@ -190,16 +229,15 @@ namespace unicher
             return result;
         }
 
-        private static void EnsureNoTrailingCommas(FileStream stream)
+        private static void EnsureNoTrailingCommas(byte[] bytes)
         {
             bool inString = false;
             bool escaped = false;
             bool afterComma = false;
-            int value;
 
-            stream.Position = 0;
-            while ((value = stream.ReadByte()) >= 0)
+            for (int index = 0; index < bytes.Length; index++)
             {
+                int value = bytes[index];
                 if (inString)
                 {
                     if (escaped)
@@ -242,20 +280,18 @@ namespace unicher
                     afterComma = true;
                 }
             }
-            stream.Position = 0;
         }
 
-        private static void SkipUtf8Bom(FileStream stream)
+        private static int GetUtf8BomLength(byte[] bytes)
         {
-            stream.Position = 0;
-            if (stream.Length >= 3 &&
-                stream.ReadByte() == 0xEF &&
-                stream.ReadByte() == 0xBB &&
-                stream.ReadByte() == 0xBF)
+            if (bytes.Length >= 3 &&
+                bytes[0] == 0xEF &&
+                bytes[1] == 0xBB &&
+                bytes[2] == 0xBF)
             {
-                return;
+                return 3;
             }
-            stream.Position = 0;
+            return 0;
         }
 
         private static bool IsJsonWhitespace(int value)
@@ -264,7 +300,7 @@ namespace unicher
                    value == '\r' || value == '\n';
         }
 
-        private void ValidateAndNormalize()
+        internal void ValidateAndNormalize()
         {
             if (Categories == null)
             {

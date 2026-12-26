@@ -16,6 +16,7 @@ if not exist "dist" mkdir "dist"
   /codepage:65001 ^
   /win32manifest:app.manifest ^
   /out:"dist\unicher.exe" ^
+  /resource:toolbox.json,unicher.toolbox.json ^
   /reference:System.dll ^
   /reference:System.Core.dll ^
   /reference:System.Drawing.dll ^
@@ -26,16 +27,15 @@ if not exist "dist" mkdir "dist"
   "src\ToolboxConfig.cs" ^
   "src\ToolLauncher.cs" ^
   "src\ToolboxAnalysis.cs" ^
+  "src\ToolboxConfigStore.cs" ^
   "src\ConfigAnalysisForm.cs" ^
+  "src\ConfigEditorForm.cs" ^
   "src\MainForm.cs"
-if errorlevel 1 goto build_failed
-
-if not exist "dist\toolbox.json" copy /y "toolbox.json" "dist\toolbox.json" >nul
 if errorlevel 1 goto build_failed
 
 echo.
 echo Build succeeded: dist\unicher.exe
-echo Edit dist\toolbox.json, then place portable tools under dist\tools\.
+echo Default template is embedded; press F7 in the app to edit and save toolbox.json.
 popd
 pause
 exit /b 0

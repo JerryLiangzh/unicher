@@ -38,6 +38,9 @@ namespace unicher
                 RunTargetBaseline();
                 RunDiagnostics();
                 RunLaunchErrorClassification();
+                RunConfigurationSources();
+                RunConfigurationSave();
+                RunUnknownFieldScan();
             }
             finally
             {
@@ -707,6 +710,380 @@ namespace unicher
                 Equal(ToolLaunchErrorKind.UnsupportedOption, ex.Kind, "目录提权分类");
                 Equal("admin", ex.Field, "目录提权字段");
             });
+        }
+
+        private static void RunConfigurationSources()
+        {
+            Run("S01", delegate
+            {
+                string dir = NewCaseDirectory("s01");
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                Equal(ToolboxConfigSource.EmbeddedTemplate, snapshot.Source, "模板来源");
+                True(!snapshot.ExternalFileExists, "无外部文件标记");
+                True(snapshot.Config.Categories.Count > 0, "模板含分类");
+                Equal(0, Directory.GetFiles(dir).Length, "模板加载不生成文件");
+            });
+
+            Run("S02", delegate
+            {
+                string dir = NewCaseDirectory("s02");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path, "{\"categories\":[{\"name\":\"自定义\",\"tools\":[]}]}", false);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                Equal(ToolboxConfigSource.ExternalFile, snapshot.Source, "外置优先");
+                Equal("自定义", snapshot.Config.Categories[0].Name, "读取外置内容");
+                True(snapshot.ExternalFileExists, "外部文件标记");
+                Equal(File.ReadAllBytes(path).Length, snapshot.Bytes.Length, "快照字节长度");
+            });
+
+            Run("S03", delegate
+            {
+                string dir = NewCaseDirectory("s03");
+                WriteJson(Path.Combine(dir, "toolbox.json"),
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[],}]}", false);
+                ToolboxConfigException ex = ExpectStoreLoadError(dir);
+                Equal(ConfigErrorKind.JsonSyntax, ex.Kind, "损坏外置报错不回退");
+            });
+
+            Run("S04", delegate
+            {
+                string dir = NewCaseDirectory("s04");
+                Directory.CreateDirectory(Path.Combine(dir, "toolbox.json"));
+                ToolboxConfigException ex = ExpectStoreLoadError(dir);
+                Equal(ConfigErrorKind.Read, ex.Kind, "不可读外置报错");
+            });
+
+            Run("S05", delegate
+            {
+                string dir = NewCaseDirectory("s05");
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                Equal(4, snapshot.Config.Categories.Count, "模板分类数");
+                Equal("CPU", snapshot.Config.Categories[0].Name, "模板首分类");
+                Equal("CPU-Z", snapshot.Config.Categories[0].Tools[0].Name, "模板首工具");
+                Equal(5, snapshot.Config.FlattenTools().Count, "模板工具数");
+            });
+        }
+
+        private static void RunConfigurationSave()
+        {
+            Run("W01", delegate
+            {
+                string dir = NewCaseDirectory("w01");
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                ToolboxConfigSnapshot saved = ToolboxConfigStore.Save(
+                    SingleCategoryConfig("编辑", Tool("工具A", "folder", ".")),
+                    snapshot);
+                string path = Path.Combine(dir, "toolbox.json");
+                True(File.Exists(path), "首次保存生成配置");
+                Equal(ToolboxConfigSource.ExternalFile, saved.Source, "保存后外置来源");
+                Equal("编辑", ToolboxConfig.Load(path).Categories[0].Name, "磁盘内容");
+                Equal(1, Directory.GetFiles(dir).Length, "目录只有配置文件");
+            });
+
+            Run("W02", delegate
+            {
+                string dir = NewCaseDirectory("w02");
+                ToolboxConfigSnapshot first = ToolboxConfigStore.Save(
+                    SingleCategoryConfig("一", Tool("工具A", "folder", ".")),
+                    ToolboxConfigStore.Load(dir));
+                ToolboxConfig second = SingleCategoryConfig("一", Tool("工具A", "folder", "."));
+                ToolCategory extra = new ToolCategory();
+                extra.Name = "二";
+                extra.Tools = new List<ToolItem>();
+                second.Categories.Add(extra);
+                ToolboxConfigStore.Save(second, first);
+                string dir2 = Path.Combine(dir, "toolbox.json");
+                Equal(1, Directory.GetFiles(dir).Length, "二次保存不产生额外文件");
+                True(!File.Exists(dir + "\\toolbox.json.bak"), "无备份文件");
+                True(!File.Exists(dir + "\\toolbox.json.tmp"), "无临时文件残留");
+                Equal(2, ToolboxConfig.Load(dir2).Categories.Count, "内容已更新");
+            });
+
+            Run("W03", delegate
+            {
+                string dir = NewCaseDirectory("w03");
+                ToolboxConfig edited = SingleCategoryConfig(
+                    "分类", Tool("占位", "folder", "."));
+                ToolItem tool = edited.Categories[0].Tools[0];
+                tool.Name = "中文 \"名称\"";
+                tool.Type = "file";
+                tool.Path = "D:/目录/tool.exe";
+                tool.Admin = true;
+                tool.Arguments = "/c \"hello world\"";
+                tool.Note = "第一行\r\n第二行 \\ \"引号\"";
+                ToolboxConfigStore.Save(edited, ToolboxConfigStore.Load(dir));
+                ToolItem loaded = ToolboxConfig.Load(
+                    Path.Combine(dir, "toolbox.json")).FlattenTools()[0];
+                Equal("中文 \"名称\"", loaded.Name, "名称往返");
+                Equal("file", loaded.Type, "类型往返");
+                Equal("D:/目录/tool.exe", loaded.Path, "路径往返");
+                Equal(true, loaded.Admin, "admin 往返");
+                Equal("/c \"hello world\"", loaded.Arguments, "参数往返");
+                Equal("第一行\r\n第二行 \\ \"引号\"", loaded.Note, "说明往返");
+            });
+
+            Run("W04", delegate
+            {
+                string dir = NewCaseDirectory("w04");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path,
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\".\"}]}]}", false);
+                byte[] before = File.ReadAllBytes(path);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                ToolboxSaveException ex = ExpectSaveError(
+                    SingleCategoryConfig("A", Tool(" ", "folder", ".")), snapshot);
+                Equal(ToolboxSaveErrorKind.Validation, ex.Kind, "校验失败分类");
+                True(ex.InnerException is ToolboxConfigException, "保留定位异常");
+                AssertFileBytes(before, path, "校验失败原配置不变");
+                True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "校验失败无临时文件");
+            });
+
+            Run("W05", delegate
+            {
+                string dir = NewCaseDirectory("w05");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path, "{\"categories\":[{\"name\":\"A\",\"tools\":[]}]}", false);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                WriteJson(path, "{\"categories\":[{\"name\":\"B\",\"tools\":[]}]}", false);
+                ToolboxSaveException ex = ExpectSaveError(
+                    SingleCategoryConfig("C", Tool("T", "folder", ".")), snapshot);
+                Equal(ToolboxSaveErrorKind.ExternalModified, ex.Kind, "外部修改阻断");
+                AssertFileBytes(
+                    new UTF8Encoding(false).GetBytes("{\"categories\":[{\"name\":\"B\",\"tools\":[]}]}"),
+                    path, "保持外部内容");
+            });
+
+            Run("W06", delegate
+            {
+                string dir = NewCaseDirectory("w06");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path, "{\"categories\":[{\"name\":\"A\",\"tools\":[]}]}", false);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                File.Delete(path);
+                ToolboxSaveException ex = ExpectSaveError(
+                    SingleCategoryConfig("A", Tool("T", "folder", ".")), snapshot);
+                Equal(ToolboxSaveErrorKind.ExternalModified, ex.Kind, "外部删除阻断");
+                True(!File.Exists(path), "未重新创建文件");
+            });
+
+            Run("W07", delegate
+            {
+                string dir = NewCaseDirectory("w07");
+                string path = Path.Combine(dir, "toolbox.json");
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                WriteJson(path, "{\"categories\":[{\"name\":\"A\",\"tools\":[]}]}", false);
+                ToolboxSaveException ex = ExpectSaveError(
+                    SingleCategoryConfig("C", Tool("T", "folder", ".")), snapshot);
+                Equal(ToolboxSaveErrorKind.ExternalModified, ex.Kind, "外部创建阻断");
+                Equal("A", ToolboxConfig.Load(path).Categories[0].Name, "保留外部内容");
+            });
+
+            Run("W08", delegate
+            {
+                string dir = NewCaseDirectory("w08");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path,
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\".\",\"tags\":[\"x\"]}]}]}", false);
+                byte[] before = File.ReadAllBytes(path);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                ToolboxSaveException ex = ExpectSaveError(
+                    SingleCategoryConfig("A", Tool("T", "folder", ".")), snapshot);
+                Equal(ToolboxSaveErrorKind.UnknownField, ex.Kind, "未知字段阻断");
+                Equal(1, ex.UnknownFields.Count, "未知字段数量");
+                Equal("categories[1].tools[1].tags", ex.UnknownFields[0], "未知字段位置");
+                AssertFileBytes(before, path, "未知字段原配置不变");
+            });
+
+            Run("W09", delegate
+            {
+                string dir = NewCaseDirectory("w09");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path,
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\".\"}]}]}", false);
+                byte[] before = File.ReadAllBytes(path);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                using (FileStream stream = new FileStream(
+                    path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    ToolboxSaveException ex = ExpectSaveError(
+                        SingleCategoryConfig("A", Tool("新", "folder", ".")), snapshot);
+                    Equal(ToolboxSaveErrorKind.ReplaceFailed, ex.Kind, "占用时替换失败");
+                }
+                AssertFileBytes(before, path, "占用时原配置不变");
+                True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "占用时无临时残留");
+            });
+
+            Run("W10", delegate
+            {
+                string dir = NewCaseDirectory("w10");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path,
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\".\"}]}]}", false);
+                byte[] before = File.ReadAllBytes(path);
+                File.SetAttributes(path, FileAttributes.ReadOnly);
+                try
+                {
+                    ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                    ToolboxSaveException ex = ExpectSaveError(
+                        SingleCategoryConfig("A", Tool("新", "folder", ".")), snapshot);
+                    Equal(ToolboxSaveErrorKind.ReplaceFailed, ex.Kind, "只读目标替换失败");
+                }
+                finally
+                {
+                    File.SetAttributes(path, FileAttributes.Normal);
+                }
+                AssertFileBytes(before, path, "只读时原配置不变");
+                True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "只读时无临时残留");
+            });
+
+            Run("W11", delegate
+            {
+                string dir = NewCaseDirectory("w11");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path,
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T1\",\"path\":\"tools/a.exe\"}," +
+                    "{\"name\":\"T2\",\"path\":\"%NO_SUCH_ENV%/b.exe\"}]}]}", false);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                ToolboxConfigStore.Save(snapshot.Config, snapshot);
+                List<ToolItem> loaded = ToolboxConfig.Load(path).FlattenTools();
+                Equal("tools/a.exe", loaded[0].Path, "相对路径原文保留");
+                Equal("%NO_SUCH_ENV%/b.exe", loaded[1].Path, "环境变量原文保留");
+            });
+
+            Run("W12", delegate
+            {
+                string dir = NewCaseDirectory("w12");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path,
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\".\"}]}]}", false);
+                WriteJson(Path.Combine(dir, "toolbox.json.tmp"), "垃圾", false);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                ToolboxConfigStore.Save(
+                    SingleCategoryConfig("A", Tool("新", "folder", ".")), snapshot);
+                True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "临时文件已清理");
+                Equal("新", ToolboxConfig.Load(path).Categories[0].Tools[0].Name, "保存内容正确");
+            });
+        }
+
+        private static void RunUnknownFieldScan()
+        {
+            Run("UF01", delegate
+            {
+                List<string> unknown = ScanFields(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\".\",\"extra\":1,\"tags\":[\"x\",\"y\"]}]}]}");
+                Equal(2, unknown.Count, "工具级未知字段数");
+                Equal("categories[1].tools[1].extra", unknown[0], "extra 位置");
+                Equal("categories[1].tools[1].tags", unknown[1], "tags 位置");
+            });
+
+            Run("UF02", delegate
+            {
+                List<string> unknown = ScanFields(
+                    "{\"comment\":\"c\",\"categories\":[{\"name\":\"A\",\"zzz\":true,\"tools\":[]}]}");
+                Equal(2, unknown.Count, "根与分类未知字段数");
+                Equal("comment", unknown[0], "根级位置");
+                Equal("categories[1].zzz", unknown[1], "分类级位置");
+            });
+
+            Run("UF03", delegate
+            {
+                List<string> unknown = ScanFields(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\".\",\"note\":\"{\\\"tags\\\":[1]}\"," +
+                    "\"meta\":{\"a\":{\"b\":1}}}]}]}");
+                Equal(1, unknown.Count, "嵌套未知只报一次");
+                Equal("categories[1].tools[1].meta", unknown[0], "嵌套未知位置");
+            });
+
+            Run("UF04", delegate
+            {
+                List<string> unknown = ScanFields(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\".\",\"type\":\"folder\",\"admin\":false," +
+                    "\"arguments\":\"\",\"note\":\"\"}]}]}");
+                Equal(0, unknown.Count, "已知字段不误报");
+            });
+
+            Run("UF05", delegate
+            {
+                byte[] json = new UTF8Encoding(true).GetBytes(
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[]}]}");
+                Equal(0, ToolboxJsonFields.FindUnknownFields(json).Count, "BOM 配置不误报");
+            });
+        }
+
+        private static string NewCaseDirectory(string name)
+        {
+            string dir = Path.Combine(caseDirectory, name);
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        private static ToolboxConfig SingleCategoryConfig(string categoryName, ToolItem tool)
+        {
+            ToolboxConfig config = new ToolboxConfig();
+            config.Categories = new List<ToolCategory>();
+            ToolCategory category = new ToolCategory();
+            category.Name = categoryName;
+            category.Tools = new List<ToolItem>();
+            category.Tools.Add(tool);
+            config.Categories.Add(category);
+            return config;
+        }
+
+        private static ToolboxConfigException ExpectStoreLoadError(string directory)
+        {
+            try
+            {
+                ToolboxConfigStore.Load(directory);
+            }
+            catch (ToolboxConfigException ex)
+            {
+                return ex;
+            }
+            throw new Exception("预期加载错误，但加载成功。");
+        }
+
+        private static ToolboxSaveException ExpectSaveError(
+            ToolboxConfig edited,
+            ToolboxConfigSnapshot snapshot)
+        {
+            try
+            {
+                ToolboxConfigStore.Save(edited, snapshot);
+            }
+            catch (ToolboxSaveException ex)
+            {
+                return ex;
+            }
+            throw new Exception("预期保存失败，但保存成功。");
+        }
+
+        private static void AssertFileBytes(byte[] expected, string path, string label)
+        {
+            byte[] actual = File.ReadAllBytes(path);
+            Equal(expected.Length, actual.Length, label + "（长度）");
+            for (int index = 0; index < expected.Length; index++)
+            {
+                if (expected[index] != actual[index])
+                {
+                    True(false, label + "（第 " + index + " 字节）");
+                    return;
+                }
+            }
+        }
+
+        private static List<string> ScanFields(string json)
+        {
+            return ToolboxJsonFields.FindUnknownFields(
+                new UTF8Encoding(false).GetBytes(json));
         }
 
         private static ToolItem Tool(string name, string type, string path)

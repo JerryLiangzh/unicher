@@ -94,14 +94,14 @@ namespace unicher
 
         private static void VerifyAnalysisWindowAndClipboard()
         {
-            ToolboxConfig config = ToolboxConfig.Load(configPath);
+            ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(caseDirectory);
+            ToolboxConfig config = snapshot.Config;
             config.FlattenTools();
             List<ToolboxDiagnostic> warnings = ToolboxDiagnostics.Analyze(config, caseDirectory);
 
             using (ConfigAnalysisForm form = new ConfigAnalysisForm(
-                configPath,
+                snapshot,
                 caseDirectory,
-                config,
                 warnings))
             {
                 form.Show();
@@ -171,9 +171,8 @@ namespace unicher
         private static void VerifyUnavailableConfiguration()
         {
             using (ConfigAnalysisForm form = new ConfigAnalysisForm(
-                configPath,
-                caseDirectory,
                 null,
+                caseDirectory,
                 new List<ToolboxDiagnostic>()))
             {
                 form.Show();

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
@@ -9,7 +10,7 @@ namespace unicher
 {
     public sealed class ConfigAnalysisForm : Form
     {
-        private readonly string configPath;
+        private readonly string displayPath;
         private readonly ToolboxConfig config;
         private readonly List<ToolboxDiagnostic> warnings;
         private readonly string baseDirectory;
@@ -22,15 +23,26 @@ namespace unicher
         private Label copyStatusLabel;
 
         public ConfigAnalysisForm(
-            string configPath,
+            ToolboxConfigSnapshot snapshot,
             string baseDirectory,
-            ToolboxConfig config,
             List<ToolboxDiagnostic> warnings)
         {
-            this.configPath = configPath;
             this.baseDirectory = baseDirectory;
-            this.config = config;
             this.warnings = warnings;
+            config = snapshot == null ? null : snapshot.Config;
+            if (snapshot == null)
+            {
+                displayPath = Path.Combine(
+                    baseDirectory, ToolboxConfigStore.ConfigFileName);
+            }
+            else if (snapshot.Source == ToolboxConfigSource.EmbeddedTemplate)
+            {
+                displayPath = "内置默认模板（保存后创建：" + snapshot.ConfigPath + "）";
+            }
+            else
+            {
+                displayPath = snapshot.ConfigPath;
+            }
 
             InitializeWindow();
             BuildInterface();
@@ -93,7 +105,7 @@ namespace unicher
             configPathTextBox.BackColor = SystemColors.Window;
             configPathTextBox.Dock = DockStyle.Fill;
             configPathTextBox.Margin = new Padding(3, 4, 0, 3);
-            configPathTextBox.Text = configPath;
+            configPathTextBox.Text = displayPath;
             pathLayout.Controls.Add(configPathTextBox, 1, 0);
 
             summaryLabel = new Label();
