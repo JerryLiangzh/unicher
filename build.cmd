@@ -28,6 +28,7 @@ if not exist "dist" mkdir "dist"
   "src\ToolLauncher.cs" ^
   "src\ToolboxAnalysis.cs" ^
   "src\ToolboxConfigStore.cs" ^
+  "src\LnkShortcutReader.cs" ^
   "src\ConfigAnalysisForm.cs" ^
   "src\ConfigEditorForm.cs" ^
   "src\MainForm.cs"
