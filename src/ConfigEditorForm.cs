@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 
@@ -43,6 +45,8 @@ namespace unicher
         private Button deleteToolButton;
         private Button moveToolUpButton;
         private Button moveToolDownButton;
+        private Button importLnkButton;
+        private Button copyJsonButton;
         private Label statusLabel;
         private Button saveButton;
         private Button cancelButton;
@@ -58,6 +62,7 @@ namespace unicher
 
             InitializeWindow();
             BuildInterface();
+            EnableFileDrop(this);
             Shown += delegate { PopulateCategories(0); };
         }
 
@@ -179,7 +184,7 @@ namespace unicher
             toolLayout.RowCount = 3;
             toolLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             toolLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 178F));
-            toolLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
+            toolLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 68F));
             contentLayout.Controls.Add(toolLayout, 1, 0);
 
             toolListView = new ListView();
@@ -238,7 +243,7 @@ namespace unicher
             FlowLayoutPanel toolButtons = new FlowLayoutPanel();
             toolButtons.Dock = DockStyle.Fill;
             toolButtons.FlowDirection = FlowDirection.LeftToRight;
-            toolButtons.WrapContents = false;
+            toolButtons.WrapContents = true;
             toolButtons.Margin = new Padding(0, 4, 0, 0);
             toolLayout.Controls.Add(toolButtons, 0, 2);
 
@@ -257,11 +262,19 @@ namespace unicher
             moveToolDownButton = NewButton("moveToolDownButton", "下移");
             moveToolDownButton.AutoSize = true;
             moveToolDownButton.Click += delegate { MoveTool(1); };
+            importLnkButton = NewButton("importLnkButton", "导入 LNK…");
+            importLnkButton.AutoSize = true;
+            importLnkButton.Click += delegate { ChooseShortcutFile(); };
+            copyJsonButton = NewButton("copyJsonButton", "复制 JSON");
+            copyJsonButton.AutoSize = true;
+            copyJsonButton.Click += delegate { CopyCurrentToolJson(); };
             toolButtons.Controls.Add(applyToolButton);
             toolButtons.Controls.Add(addToolButton);
             toolButtons.Controls.Add(deleteToolButton);
             toolButtons.Controls.Add(moveToolUpButton);
             toolButtons.Controls.Add(moveToolDownButton);
+            toolButtons.Controls.Add(importLnkButton);
+            toolButtons.Controls.Add(copyJsonButton);
         }
 
         private void BuildBottomBar(TableLayoutPanel rootLayout)
@@ -534,6 +547,7 @@ namespace unicher
             int index = has ? category.Tools.IndexOf(currentTool) : -1;
             applyToolButton.Enabled = has;
             deleteToolButton.Enabled = has;
+            copyJsonButton.Enabled = has;
             moveToolUpButton.Enabled = has && index > 0;
             moveToolDownButton.Enabled = has && index >= 0 && index < category.Tools.Count - 1;
         }
@@ -627,10 +641,175 @@ namespace unicher
             tool.Admin = false;
             tool.Arguments = string.Empty;
             tool.Note = string.Empty;
+            AppendTool(category, tool, "已新增工具（尚未保存到文件）。");
+        }
+
+        // 把一个已经准备好的工具项加入内存模型并选中。调用前必须完成全部校验和确认。
+        private void AppendTool(ToolCategory category, ToolItem tool, string statusMessage)
+        {
             category.Tools.Add(tool);
             dirty = true;
             RefreshToolList(category.Tools.Count - 1);
-            Status("已新增工具（尚未保存到文件）。");
+            Status(statusMessage);
+        }
+
+        // 为除文本输入控件外的容器启用文件拖放；文本框保持原有行为不变。
+        private void EnableFileDrop(Control control)
+        {
+            if (control is TextBoxBase || control is ComboBox)
+            {
+                return;
+            }
+            control.AllowDrop = true;
+            control.DragEnter += HandleDragEnter;
+            control.DragDrop += HandleDragDrop;
+            foreach (Control child in control.Controls)
+            {
+                EnableFileDrop(child);
+            }
+        }
+
+        private void HandleDragEnter(object sender, DragEventArgs e)
+        {
+            e.Effect = GetSingleShortcutPath(e) != null
+                ? DragDropEffects.Copy
+                : DragDropEffects.None;
+        }
+
+        private void HandleDragDrop(object sender, DragEventArgs e)
+        {
+            string path = GetSingleShortcutPath(e);
+            if (path == null)
+            {
+                Status("只能导入单个 .lnk 快捷方式文件，现有列表未改变。");
+                return;
+            }
+            ImportShortcut(path);
+        }
+
+        private static string GetSingleShortcutPath(DragEventArgs e)
+        {
+            if (e == null || e.Data == null ||
+                !e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                return null;
+            }
+            string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files == null || files.Length != 1)
+            {
+                return null;
+            }
+            string path = files[0];
+            if (!LnkShortcutReader.IsShortcutPath(path) || Directory.Exists(path))
+            {
+                return null;
+            }
+            return path;
+        }
+
+        private void ChooseShortcutFile()
+        {
+            using (OpenFileDialog dialog = new OpenFileDialog())
+            {
+                dialog.Title = "选择要导入的快捷方式";
+                dialog.Filter = "快捷方式 (*.lnk)|*.lnk";
+                dialog.CheckFileExists = true;
+                dialog.Multiselect = false;
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                ImportShortcut(dialog.FileName);
+            }
+        }
+
+        // 读取快捷方式并把建议值加入当前分类的内存模型。任何失败都不改变现有列表，
+        // 也不会自动保存配置。
+        internal void ImportShortcut(string linkPath)
+        {
+            ToolCategory category = GetSelectedCategory();
+            if (category == null)
+            {
+                Status("请先选择或新增一个分类，再导入快捷方式。现有列表未改变。");
+                return;
+            }
+
+            LnkImportSuggestion suggestion;
+            try
+            {
+                suggestion = LnkShortcutReader.Read(linkPath);
+            }
+            catch (LnkImportException ex)
+            {
+                Status("导入失败：" + ex.Message + " 现有列表未改变。");
+                return;
+            }
+            catch (Exception)
+            {
+                Status("导入失败：读取快捷方式时发生未预期错误。现有列表未改变。");
+                return;
+            }
+
+            if (suggestion.WorkingDirectoryDiffers &&
+                !Confirm(
+                    "该快捷方式使用自定义工作目录「" + suggestion.WorkingDirectory +
+                    "」，配置无法保存该设置，启动行为可能不同。仍要导入吗？",
+                    "导入快捷方式"))
+            {
+                Status("已取消导入，现有列表未改变。");
+                return;
+            }
+
+            SettleDetailEdits();
+            AppendTool(
+                category,
+                suggestion.ToToolItem(),
+                BuildImportStatus(suggestion));
+        }
+
+        private static string BuildImportStatus(LnkImportSuggestion suggestion)
+        {
+            string message = "已导入快捷方式建议（尚未保存到文件）。";
+            if (!suggestion.TargetExistenceKnown)
+            {
+                message += " 无法在导入时确认目标是否存在。";
+            }
+            else if (!suggestion.TargetExists)
+            {
+                message += " 目标当前不存在，保存后可在只读分析中查看。";
+            }
+            return message;
+        }
+
+        // 复制当前工具的规范化 JSON 片段，不写入配置。
+        private void CopyCurrentToolJson()
+        {
+            if (currentTool == null)
+            {
+                Status("请先选择一个工具。");
+                return;
+            }
+            if (detailDirty && !CommitDetail(false))
+            {
+                Status("存在未应用且无效的修改（名称或路径为空），请先修正或还原。");
+                return;
+            }
+
+            try
+            {
+                Clipboard.SetDataObject(
+                    ToolJsonSnippet.Serialize(currentTool), true, 20, 50);
+                Status("已复制 JSON 片段：" + currentTool.Name +
+                    "；配置未被修改，请粘贴到文本编辑器审查。");
+            }
+            catch (ExternalException)
+            {
+                Status("复制失败：无法访问剪贴板。配置未被修改。");
+            }
+            catch (Exception)
+            {
+                Status("复制失败：无法访问剪贴板。配置未被修改。");
+            }
         }
 
         private void DeleteTool()

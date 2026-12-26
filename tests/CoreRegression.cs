@@ -17,6 +17,7 @@ namespace unicher
         private static string caseDirectory;
         private static string probePath;
 
+        [STAThread]
         private static int Main(string[] args)
         {
             if (args.Length >= 2 && args[0] == "--probe")
@@ -41,6 +42,7 @@ namespace unicher
                 RunConfigurationSources();
                 RunConfigurationSave();
                 RunUnknownFieldScan();
+                RunLnkImport();
             }
             finally
             {
@@ -1019,6 +1021,175 @@ namespace unicher
             });
         }
 
+        private static void RunLnkImport()
+        {
+            Run("L01", delegate
+            {
+                string directory = Path.Combine(caseDirectory, "lnk 中文 空格");
+                Directory.CreateDirectory(directory);
+                string target = Path.Combine(directory, "probe tool.exe");
+                File.Copy(probePath, target);
+                string link = Path.Combine(directory, "中文 工具.lnk");
+                string result = CasePath("l01-should-not-run.txt");
+                CreateShortcut(link, target, "--probe " + Quote(result), directory);
+
+                LnkImportSuggestion suggestion = LnkShortcutReader.Read(link);
+                Equal("中文 工具", suggestion.Name, "建议名称");
+                Equal(target, suggestion.TargetPath, "建议路径");
+                Equal("--probe " + Quote(result), suggestion.Arguments, "建议参数");
+                True(!suggestion.WorkingDirectoryDiffers, "工作目录一致");
+                True(suggestion.TargetExistenceKnown, "可以判断存在性");
+                True(suggestion.TargetExists, "目标存在");
+                True(!File.Exists(result), "读取不启动目标");
+
+                ToolItem tool = suggestion.ToToolItem();
+                Equal("auto", tool.Type, "建议类型");
+                Equal(false, tool.Admin, "建议权限");
+                Equal(string.Empty, tool.Note, "建议说明为空");
+                Equal(suggestion.Name, tool.Name, "建议名称写入工具项");
+                Equal(suggestion.TargetPath, tool.Path, "建议路径写入工具项");
+            });
+
+            Run("L02", delegate
+            {
+                string link = CasePath("l02.lnk");
+                string arguments = "--probe \"a b\" plain";
+                CreateShortcut(link, probePath, arguments, Path.GetDirectoryName(probePath));
+
+                LnkImportSuggestion suggestion = LnkShortcutReader.Read(link);
+                Equal(arguments, suggestion.Arguments, "参数原样保留");
+                Equal(probePath, suggestion.TargetPath, "目标路径");
+            });
+
+            Run("L03", delegate
+            {
+                string folder = Path.Combine(caseDirectory, "lnk-folder");
+                Directory.CreateDirectory(folder);
+                string link = CasePath("l03.lnk");
+                CreateShortcut(link, folder, string.Empty, folder);
+
+                LnkImportSuggestion suggestion = LnkShortcutReader.Read(link);
+                Equal(folder, suggestion.TargetPath, "目录目标路径");
+                Equal("auto", suggestion.ToToolItem().Type, "目录目标仍为 auto");
+                True(suggestion.TargetExistenceKnown, "可以判断存在性");
+                True(suggestion.TargetExists, "目录目标存在");
+                True(!suggestion.WorkingDirectoryDiffers, "目录工作目录一致");
+            });
+
+            Run("L04", delegate
+            {
+                string missing = CasePath("l04-missing.exe");
+                string link = CasePath("l04.lnk");
+                CreateShortcut(link, missing, string.Empty, caseDirectory);
+
+                LnkImportSuggestion suggestion = LnkShortcutReader.Read(link);
+                Equal(missing, suggestion.TargetPath, "缺失目标路径");
+                True(suggestion.TargetExistenceKnown, "可以判断存在性");
+                True(!suggestion.TargetExists, "目标缺失");
+            });
+
+            Run("L05", delegate
+            {
+                string dir = NewCaseDirectory("l05");
+                string fake = Path.Combine(dir, "fake.lnk");
+                File.WriteAllText(fake, "not a shortcut", new UTF8Encoding(false));
+                string notLink = Path.Combine(dir, "note.txt");
+                File.WriteAllText(notLink, "x", new UTF8Encoding(false));
+
+                LnkImportException fakeError = ExpectImportError(fake);
+                Equal(LnkImportErrorKind.InvalidFormat, fakeError.Kind, "伪造文件分类");
+                LnkImportException missingError = ExpectImportError(
+                    Path.Combine(dir, "missing.lnk"));
+                Equal(LnkImportErrorKind.ReadFailed, missingError.Kind, "缺失文件分类");
+                LnkImportException extensionError = ExpectImportError(notLink);
+                Equal(LnkImportErrorKind.NotShortcut, extensionError.Kind, "非 lnk 分类");
+                Equal(2, Directory.GetFiles(dir).Length, "失败不产生文件");
+            });
+
+            Run("L06", delegate
+            {
+                string dir = NewCaseDirectory("l06");
+                string link = Path.Combine(dir, "empty.lnk");
+                CreateShortcut(link, string.Empty, string.Empty, string.Empty);
+
+                LnkImportException ex = ExpectImportError(link);
+                Equal(LnkImportErrorKind.NoLocalTarget, ex.Kind, "无本地目标分类");
+
+                True(!LnkShortcutReader.IsLocalTargetPath(null), "空目标不支持");
+                True(!LnkShortcutReader.IsLocalTargetPath("   "), "空白目标不支持");
+                True(
+                    !LnkShortcutReader.IsLocalTargetPath(
+                        "::{21EC2020-3AEA-1069-A2DD-08002B30309D}"),
+                    "命名空间目标不支持");
+                True(
+                    !LnkShortcutReader.IsLocalTargetPath("https://example.com"),
+                    "URI 目标不支持");
+                True(
+                    LnkShortcutReader.IsLocalTargetPath("C:\\Windows\\notepad.exe"),
+                    "盘符路径支持");
+                True(
+                    LnkShortcutReader.IsLocalTargetPath("%SystemRoot%\\notepad.exe"),
+                    "环境变量路径支持");
+            });
+
+            Run("L07", delegate
+            {
+                string dir = NewCaseDirectory("l07");
+                string workDirectory = Path.Combine(dir, "work");
+                Directory.CreateDirectory(workDirectory);
+                string target = Path.Combine(dir, "probe.exe");
+                File.Copy(probePath, target);
+                string link = Path.Combine(dir, "custom.lnk");
+                CreateShortcut(link, target, string.Empty, workDirectory);
+
+                LnkImportSuggestion suggestion = LnkShortcutReader.Read(link);
+                Equal(workDirectory, suggestion.WorkingDirectory, "工作目录文本");
+                True(suggestion.WorkingDirectoryDiffers, "自定义工作目录标记");
+            });
+
+            Run("L08", delegate
+            {
+                string dir = NewCaseDirectory("l08");
+                string target = Path.Combine(dir, "probe.exe");
+                File.Copy(probePath, target);
+                string link = Path.Combine(dir, "repeat.lnk");
+                string result = CasePath("l08-should-not-run.txt");
+                CreateShortcut(link, target, "--probe " + Quote(result), dir);
+                byte[] before = File.ReadAllBytes(link);
+                int filesBefore = Directory.GetFiles(dir).Length;
+
+                LnkImportSuggestion first = null;
+                for (int attempt = 0; attempt < 100; attempt++)
+                {
+                    LnkImportSuggestion current = LnkShortcutReader.Read(link);
+                    if (first == null)
+                    {
+                        first = current;
+                    }
+                    Equal(first.TargetPath, current.TargetPath, "重复读取路径一致");
+                    Equal(first.Arguments, current.Arguments, "重复读取参数一致");
+                    Equal(first.Name, current.Name, "重复读取名称一致");
+                }
+
+                True(!File.Exists(result), "重复读取不启动目标");
+                AssertFileBytes(before, link, "读取不修改快捷方式");
+                Equal(filesBefore, Directory.GetFiles(dir).Length, "读取不产生文件");
+            });
+        }
+
+        private static LnkImportException ExpectImportError(string linkPath)
+        {
+            try
+            {
+                LnkShortcutReader.Read(linkPath);
+            }
+            catch (LnkImportException ex)
+            {
+                return ex;
+            }
+            throw new Exception("预期导入错误，但读取成功：" + linkPath);
+        }
+
         private static string NewCaseDirectory(string name)
         {
             string dir = Path.Combine(caseDirectory, name);
@@ -1232,6 +1403,15 @@ namespace unicher
             string targetPath,
             string arguments)
         {
+            CreateShortcut(linkPath, targetPath, arguments, caseDirectory);
+        }
+
+        private static void CreateShortcut(
+            string linkPath,
+            string targetPath,
+            string arguments,
+            string workingDirectory)
+        {
             Type shellType = Type.GetTypeFromProgID("WScript.Shell");
             if (shellType == null)
             {
@@ -1252,7 +1432,7 @@ namespace unicher
                 Type shortcutType = shortcut.GetType();
                 SetComProperty(shortcutType, shortcut, "TargetPath", targetPath);
                 SetComProperty(shortcutType, shortcut, "Arguments", arguments);
-                SetComProperty(shortcutType, shortcut, "WorkingDirectory", caseDirectory);
+                SetComProperty(shortcutType, shortcut, "WorkingDirectory", workingDirectory);
                 shortcutType.InvokeMember(
                     "Save",
                     BindingFlags.Instance | BindingFlags.Public | BindingFlags.InvokeMethod,

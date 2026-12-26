@@ -23,7 +23,8 @@ if not exist "tests\.bin" mkdir "tests\.bin"
   "src\ToolboxConfig.cs" ^
   "src\ToolLauncher.cs" ^
   "src\ToolboxAnalysis.cs" ^
-  "src\ToolboxConfigStore.cs"
+  "src\ToolboxConfigStore.cs" ^
+  "src\LnkShortcutReader.cs"
 if errorlevel 1 goto test_failed
 
 "tests\.bin\unicher-core-regression.exe"
