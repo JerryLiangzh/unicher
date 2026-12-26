@@ -332,7 +332,31 @@ namespace unicher
                    string.Equals(left.Type, right.Type, StringComparison.Ordinal) &&
                    left.Admin == right.Admin &&
                    string.Equals(left.Arguments, right.Arguments, StringComparison.Ordinal) &&
-                   string.Equals(left.Note, right.Note, StringComparison.Ordinal);
+                   string.Equals(left.Note, right.Note, StringComparison.Ordinal) &&
+                   string.Equals(left.Version, right.Version, StringComparison.Ordinal) &&
+                   string.Equals(left.Source, right.Source, StringComparison.Ordinal) &&
+                   string.Equals(left.Sha256, right.Sha256, StringComparison.Ordinal) &&
+                   TagsEqual(left.Tags, right.Tags);
+        }
+
+        private static bool TagsEqual(List<string> left, List<string> right)
+        {
+            if (left == null || right == null)
+            {
+                return left == null && right == null;
+            }
+            if (left.Count != right.Count)
+            {
+                return false;
+            }
+            for (int index = 0; index < left.Count; index++)
+            {
+                if (!string.Equals(left[index], right[index], StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static bool BytesEqual(byte[] left, byte[] right)
@@ -449,7 +473,7 @@ namespace unicher
         }
 
         // 按根、分类、工具三层比对已知字段名，返回带位置的未知字段，例如
-        // categories[1].tools[2].tags。输入必须是已通过解析的 JSON 字节。
+        // categories[1].tools[2].futureField。输入必须是已通过解析的 JSON 字节。
         internal static List<string> FindUnknownFields(byte[] json)
         {
             List<string> unknown = new List<string>();
@@ -541,7 +565,11 @@ namespace unicher
                    name == "type" ||
                    name == "admin" ||
                    name == "arguments" ||
-                   name == "note";
+                   name == "note" ||
+                   name == "version" ||
+                   name == "source" ||
+                   name == "sha256" ||
+                   name == "tags";
         }
 
         private static string BuildPath(

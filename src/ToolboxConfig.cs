@@ -384,8 +384,81 @@ namespace unicher
                         tool.Name);
                     tool.Note = tool.Note ?? string.Empty;
                     tool.Arguments = tool.Arguments ?? string.Empty;
+                    tool.Version = tool.Version ?? string.Empty;
+                    tool.Source = tool.Source ?? string.Empty;
+                    tool.Sha256 = NormalizeSha256(tool.Sha256);
+                    if (tool.Sha256.Length > 0 && !IsValidSha256(tool.Sha256))
+                    {
+                        throw new ToolboxConfigException(
+                            "SHA-256 必须是 64 位十六进制字符。",
+                            categoryIndex,
+                            category.Name,
+                            toolIndex,
+                            tool.Name,
+                            "sha256");
+                    }
+                    tool.Tags = NormalizeTags(tool.Tags);
                 }
             }
+        }
+
+        internal static string NormalizeSha256(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return string.Empty;
+            }
+            return value.Trim();
+        }
+
+        internal static bool IsValidSha256(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length != 64)
+            {
+                return false;
+            }
+
+            foreach (char character in value)
+            {
+                bool isHex =
+                    (character >= '0' && character <= '9') ||
+                    (character >= 'a' && character <= 'f') ||
+                    (character >= 'A' && character <= 'F');
+                if (!isHex)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        internal static List<string> NormalizeTags(List<string> tags)
+        {
+            List<string> result = new List<string>();
+            if (tags == null)
+            {
+                return result;
+            }
+
+            HashSet<string> seen =
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string tag in tags)
+            {
+                if (string.IsNullOrWhiteSpace(tag))
+                {
+                    continue;
+                }
+                string normalized = tag.Trim();
+                if (normalized.Length == 0)
+                {
+                    continue;
+                }
+                if (seen.Add(normalized))
+                {
+                    result.Add(normalized);
+                }
+            }
+            return result;
         }
 
         private static string NormalizeTargetType(
@@ -556,6 +629,18 @@ namespace unicher
 
         [DataMember(Name = "note")]
         public string Note { get; set; }
+
+        [DataMember(Name = "version")]
+        public string Version { get; set; }
+
+        [DataMember(Name = "source")]
+        public string Source { get; set; }
+
+        [DataMember(Name = "sha256")]
+        public string Sha256 { get; set; }
+
+        [DataMember(Name = "tags")]
+        public List<string> Tags { get; set; }
 
         public string Category { get; set; }
         public int CategoryIndex { get; set; }
