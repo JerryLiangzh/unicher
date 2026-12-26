@@ -25,6 +25,7 @@ Unicher 是个人使用的 Windows 通用启动器，名称取自 **Universal La
 1. 在项目根目录运行 `build.cmd`，生成 `dist\unicher.exe`；默认配置模板已作为资源嵌入 EXE，构建不再复制 `toolbox.json`。
 2. 运行 `dist\unicher.exe`。没有同目录 `toolbox.json` 时使用内置默认模板，首次运行不生成文件。
 3. 按 `F7`（或“配置 → 编辑配置”）修改分类和工具，显式点击“保存”后才在 EXE 同目录创建或更新 `toolbox.json`。
+   编辑器内可把单个 `.lnk` 拖入窗口或用“导入 LNK…”只读解析并预填新工具，也可用“复制 JSON”复制当前工具片段；两者都不写配置。
 4. 也可手工编辑 `dist\toolbox.json`，修改后按 F5 重新加载。
 5. 如需便携工具，可自行放入 `dist\tools\`，并在配置中使用相对路径。
 
@@ -32,9 +33,9 @@ Unicher 是个人使用的 Windows 通用启动器，名称取自 **Universal La
 
 ## 验证
 
-- 运行 `tests\run-core.cmd`，执行 82 项核心回归（含配置来源、保存写盘与未知字段扫描）。
+- 运行 `tests\run-core.cmd`，执行 90 项核心回归（含配置来源、保存写盘、未知字段扫描与 LNK 导入解析）。
 - 运行 `tests\run-analysis-ui.cmd`，执行 3 项进程内分析窗口检查；系统剪贴板不可用时会明确输出 `SKIP`，不计为真实复制通过。
-- 运行 `tests\run-editor-ui.cmd`，执行 6 项进程内配置编辑器检查。
+- 运行 `tests\run-editor-ui.cmd`，执行 12 项进程内配置编辑器检查（含 LNK 导入与复制 JSON）。
 - 运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\UiDiagnostics.ps1`，执行 9 项真实窗口检查，并生成主窗口、只读分析窗口和配置编辑器截图。
 
 自动检查不能替代 UAC、真实 Shell 关联、完整 DPI、第三方工具和候选观察等人工系统验收；截图和外部编辑器中的剪贴板内容也需人工复核。
