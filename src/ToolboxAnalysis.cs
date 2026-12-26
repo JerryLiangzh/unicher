@@ -187,4 +187,44 @@ namespace unicher
             }
         }
     }
+
+    public static class ToolboxSearch
+    {
+        public static bool MatchesQuery(ToolItem tool, string query)
+        {
+            if (string.IsNullOrEmpty(query))
+            {
+                return true;
+            }
+
+            return ContainsIgnoreCase(tool.Name, query) ||
+                   ContainsIgnoreCase(tool.Category, query) ||
+                   ContainsIgnoreCase(tool.Note, query) ||
+                   ContainsIgnoreCase(tool.Path, query) ||
+                   ContainsIgnoreCase(tool.Type, query) ||
+                   MatchesTagsQuery(tool.Tags, query);
+        }
+
+        private static bool MatchesTagsQuery(List<string> tags, string query)
+        {
+            if (tags == null)
+            {
+                return false;
+            }
+            foreach (string tag in tags)
+            {
+                if (ContainsIgnoreCase(tag, query))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool ContainsIgnoreCase(string text, string query)
+        {
+            return text != null &&
+                   text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+    }
 }

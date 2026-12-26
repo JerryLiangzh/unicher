@@ -8,7 +8,10 @@
           "path": "tools/cpu/CPU-Z/cpuz_x64.exe",
           "admin": false,
           "arguments": "",
-          "note": "处理器、主板和内存信息"
+          "note": "处理器、主板和内存信息",
+          "version": "2.10",
+          "source": "官网手动下载",
+          "tags": ["硬件", "CPU"]
         }
       ]
     },

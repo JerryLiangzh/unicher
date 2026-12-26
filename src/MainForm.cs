@@ -145,10 +145,14 @@ namespace unicher
             adminItem.Click += delegate { LaunchSelectedTool(true); };
             ToolStripMenuItem directoryItem = new ToolStripMenuItem("打开所在目录");
             directoryItem.Click += delegate { OpenSelectedToolDirectory(); };
+            ToolStripMenuItem verifyHashItem = new ToolStripMenuItem("核对 SHA-256…");
+            verifyHashItem.Click += delegate { VerifySelectedToolHash(); };
             contextMenu.Items.Add(launchItem);
             contextMenu.Items.Add(adminItem);
             contextMenu.Items.Add(new ToolStripSeparator());
             contextMenu.Items.Add(directoryItem);
+            contextMenu.Items.Add(new ToolStripSeparator());
+            contextMenu.Items.Add(verifyHashItem);
             contextMenu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs e)
             {
                 ToolItem selectedTool = GetSelectedTool();
@@ -164,6 +168,7 @@ namespace unicher
                 directoryItem.Text = target != null && target.Type == ToolTargetType.Folder
                     ? "打开文件夹"
                     : "打开所在目录";
+                verifyHashItem.Enabled = true;
             };
             toolListView.ContextMenuStrip = contextMenu;
 
@@ -338,7 +343,7 @@ namespace unicher
                     continue;
                 }
 
-                if (!MatchesQuery(tool, query))
+                if (!ToolboxSearch.MatchesQuery(tool, query))
                 {
                     continue;
                 }
@@ -403,25 +408,6 @@ namespace unicher
                 return "URI";
             }
             return tool.Admin ? "文件·管理员" : "文件";
-        }
-
-        private static bool MatchesQuery(ToolItem tool, string query)
-        {
-            if (string.IsNullOrEmpty(query))
-            {
-                return true;
-            }
-
-            return ContainsIgnoreCase(tool.Name, query) ||
-                   ContainsIgnoreCase(tool.Category, query) ||
-                   ContainsIgnoreCase(tool.Note, query) ||
-                   ContainsIgnoreCase(tool.Path, query) ||
-                   ContainsIgnoreCase(tool.Type, query);
-        }
-
-        private static bool ContainsIgnoreCase(string text, string query)
-        {
-            return text != null && text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private ToolItem GetSelectedTool()
@@ -522,6 +508,126 @@ namespace unicher
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
+        }
+
+        private void VerifySelectedToolHash()
+        {
+            ToolItem tool = GetSelectedTool();
+            if (tool == null)
+            {
+                return;
+            }
+
+            statusLabel.Text = "正在核对 SHA-256：" + tool.Name;
+            ToolHashVerificationResult result = null;
+            Cursor previousCursor = Cursor.Current;
+            Cursor.Current = Cursors.WaitCursor;
+            try
+            {
+                result = ToolHashVerifier.Verify(tool, baseDirectory);
+            }
+            catch (Exception)
+            {
+                statusLabel.Text = "SHA-256 核对失败：" + tool.Name;
+                MessageBox.Show(
+                    this,
+                    "核对 SHA-256 时发生未预期错误，配置未被修改。",
+                    "SHA-256 核对",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+            finally
+            {
+                Cursor.Current = previousCursor;
+            }
+
+            statusLabel.Text = BuildHashStatusText(tool, result);
+            MessageBox.Show(
+                this,
+                BuildHashMessage(tool, result),
+                "SHA-256 核对",
+                MessageBoxButtons.OK,
+                result.Status == ToolHashVerificationStatus.Match
+                    ? MessageBoxIcon.Information
+                    : MessageBoxIcon.Warning);
+        }
+
+        private static string BuildHashStatusText(
+            ToolItem tool,
+            ToolHashVerificationResult result)
+        {
+            switch (result.Status)
+            {
+                case ToolHashVerificationStatus.Match:
+                    return "SHA-256 匹配：" + tool.Name;
+                case ToolHashVerificationStatus.Mismatch:
+                    return "SHA-256 不匹配：" + tool.Name;
+                case ToolHashVerificationStatus.MissingExpectedHash:
+                    return "未填写预期 SHA-256：" + tool.Name;
+                case ToolHashVerificationStatus.InvalidExpectedHash:
+                    return "SHA-256 格式无效：" + tool.Name;
+                case ToolHashVerificationStatus.UnsupportedTarget:
+                    return "目标不是本地文件，无法核对：" + tool.Name;
+                case ToolHashVerificationStatus.InvalidTarget:
+                    return "目标路径无效，无法核对：" + tool.Name;
+                case ToolHashVerificationStatus.FileNotFound:
+                    return "目标文件不存在，无法核对：" + tool.Name;
+                default:
+                    return "读取目标文件失败：" + tool.Name;
+            }
+        }
+
+        private static string BuildHashMessage(
+            ToolItem tool,
+            ToolHashVerificationResult result)
+        {
+            StringBuilder message = new StringBuilder();
+            message.Append("工具：").AppendLine(tool.Name);
+            if (result.TargetPath.Length > 0)
+            {
+                message.Append("文件：").AppendLine(result.TargetPath);
+            }
+
+            switch (result.Status)
+            {
+                case ToolHashVerificationStatus.Match:
+                    message.AppendLine();
+                    message.AppendLine("SHA-256 匹配，文件内容与记录的预期值一致。");
+                    message.Append("SHA-256：").Append(result.ActualSha256);
+                    break;
+                case ToolHashVerificationStatus.Mismatch:
+                    message.AppendLine();
+                    message.AppendLine("SHA-256 不匹配，文件可能已变化或预期值有误。");
+                    message.Append("预期：").AppendLine(result.ExpectedSha256);
+                    message.Append("实际：").Append(result.ActualSha256);
+                    break;
+                case ToolHashVerificationStatus.MissingExpectedHash:
+                    message.AppendLine();
+                    message.Append("尚未填写预期 SHA-256。请打开编辑器，在“元数据”页填写后再核对。");
+                    break;
+                case ToolHashVerificationStatus.InvalidExpectedHash:
+                    message.AppendLine();
+                    message.Append("预期 SHA-256 必须是 64 位十六进制字符。");
+                    break;
+                case ToolHashVerificationStatus.UnsupportedTarget:
+                    message.AppendLine();
+                    message.Append("只支持核对本地文件目标；文件夹和 URI 不进行哈希核对。");
+                    break;
+                case ToolHashVerificationStatus.InvalidTarget:
+                    message.AppendLine();
+                    message.Append("目标路径无效，请检查配置中的 path 字段。");
+                    break;
+                case ToolHashVerificationStatus.FileNotFound:
+                    message.AppendLine();
+                    message.Append("找不到目标文件，无法读取并计算 SHA-256。");
+                    break;
+                default:
+                    message.AppendLine();
+                    message.Append("读取目标文件失败，可能文件被占用或没有读取权限。");
+                    break;
+            }
+            return message.ToString();
         }
 
         private static string GetToolErrorMessage(ToolItem tool, ToolLaunchException ex)

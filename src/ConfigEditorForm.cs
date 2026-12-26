@@ -40,6 +40,10 @@ namespace unicher
         private CheckBox toolAdminCheckBox;
         private TextBox toolArgumentsTextBox;
         private TextBox toolNoteTextBox;
+        private TextBox toolVersionTextBox;
+        private TextBox toolSourceTextBox;
+        private TextBox toolSha256TextBox;
+        private TextBox toolTagsTextBox;
         private Button applyToolButton;
         private Button addToolButton;
         private Button deleteToolButton;
@@ -70,8 +74,8 @@ namespace unicher
         {
             Text = "编辑配置";
             StartPosition = FormStartPosition.CenterParent;
-            Size = new Size(900, 580);
-            MinimumSize = new Size(740, 500);
+            Size = new Size(920, 640);
+            MinimumSize = new Size(760, 540);
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
@@ -183,7 +187,7 @@ namespace unicher
             toolLayout.ColumnCount = 1;
             toolLayout.RowCount = 3;
             toolLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            toolLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 178F));
+            toolLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 250F));
             toolLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 68F));
             contentLayout.Controls.Add(toolLayout, 1, 0);
 
@@ -202,18 +206,26 @@ namespace unicher
             toolListView.SelectedIndexChanged += delegate { OnToolSelected(); };
             toolLayout.Controls.Add(toolListView, 0, 0);
 
+            TabControl detailTabs = new TabControl();
+            detailTabs.Name = "detailTabs";
+            detailTabs.Dock = DockStyle.Fill;
+            toolLayout.Controls.Add(detailTabs, 0, 1);
+
+            TabPage basicPage = new TabPage("基本");
+            detailTabs.TabPages.Add(basicPage);
+
             TableLayoutPanel detailLayout = new TableLayoutPanel();
             detailLayout.Dock = DockStyle.Fill;
-            detailLayout.Margin = new Padding(0, 6, 0, 0);
+            detailLayout.Padding = new Padding(2);
             detailLayout.ColumnCount = 2;
-            detailLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56F));
+            detailLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100F));
             detailLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             detailLayout.RowCount = 6;
             for (int row = 0; row < 6; row++)
             {
                 detailLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 16.66F));
             }
-            toolLayout.Controls.Add(detailLayout, 0, 1);
+            basicPage.Controls.Add(detailLayout);
 
             toolNameTextBox = NewDetailTextBox("toolNameTextBox", detailLayout, 0, "名称");
             toolPathTextBox = NewDetailTextBox("toolPathTextBox", detailLayout, 1, "路径");
@@ -239,6 +251,37 @@ namespace unicher
             toolAdminCheckBox.Dock = DockStyle.Fill;
             toolAdminCheckBox.CheckedChanged += delegate { MarkDetailDirty(); };
             detailLayout.Controls.Add(toolAdminCheckBox, 1, 5);
+
+            TabPage metadataPage = new TabPage("元数据");
+            detailTabs.TabPages.Add(metadataPage);
+
+            TableLayoutPanel metadataLayout = new TableLayoutPanel();
+            metadataLayout.Dock = DockStyle.Fill;
+            metadataLayout.Padding = new Padding(2);
+            metadataLayout.ColumnCount = 2;
+            metadataLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100F));
+            metadataLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            metadataLayout.RowCount = 4;
+            for (int row = 0; row < 4; row++)
+            {
+                metadataLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 25F));
+            }
+            metadataPage.Controls.Add(metadataLayout);
+
+            toolVersionTextBox = NewDetailTextBox("toolVersionTextBox", metadataLayout, 0, "版本");
+            toolSourceTextBox = NewDetailTextBox("toolSourceTextBox", metadataLayout, 1, "来源");
+            toolSha256TextBox = NewDetailTextBox("toolSha256TextBox", metadataLayout, 2, "SHA-256");
+
+            metadataLayout.Controls.Add(NewDetailLabel("标签"), 0, 3);
+            toolTagsTextBox = new TextBox();
+            toolTagsTextBox.Name = "toolTagsTextBox";
+            toolTagsTextBox.Dock = DockStyle.Fill;
+            toolTagsTextBox.Multiline = true;
+            toolTagsTextBox.ScrollBars = ScrollBars.Vertical;
+            toolTagsTextBox.WordWrap = true;
+            toolTagsTextBox.AcceptsReturn = true;
+            toolTagsTextBox.TextChanged += delegate { MarkDetailDirty(); };
+            metadataLayout.Controls.Add(toolTagsTextBox, 1, 3);
 
             FlowLayoutPanel toolButtons = new FlowLayoutPanel();
             toolButtons.Dock = DockStyle.Fill;
@@ -362,6 +405,14 @@ namespace unicher
                     toolClone.Admin = tool.Admin;
                     toolClone.Arguments = tool.Arguments;
                     toolClone.Note = tool.Note;
+                    toolClone.Version = tool.Version;
+                    toolClone.Source = tool.Source;
+                    toolClone.Sha256 = tool.Sha256;
+                    toolClone.Tags = new List<string>();
+                    if (tool.Tags != null)
+                    {
+                        toolClone.Tags.AddRange(tool.Tags);
+                    }
                     categoryClone.Tools.Add(toolClone);
                 }
                 clone.Categories.Add(categoryClone);
@@ -500,9 +551,39 @@ namespace unicher
             }
             if (!CommitDetail(false))
             {
-                Status("修改无效（名称或路径不能为空），已还原未应用的输入。");
+                Status("修改无效（名称、路径不能为空，或 SHA-256 格式不正确），已还原未应用的输入。");
             }
             detailDirty = false;
+        }
+
+        private static string FormatTags(List<string> tags)
+        {
+            if (tags == null || tags.Count == 0)
+            {
+                return string.Empty;
+            }
+            return string.Join(Environment.NewLine, tags.ToArray());
+        }
+
+        private static List<string> ParseTags(string text)
+        {
+            List<string> tags = new List<string>();
+            if (string.IsNullOrEmpty(text))
+            {
+                return tags;
+            }
+
+            string[] lines = text.Split(
+                new char[] { '\r', '\n' },
+                StringSplitOptions.RemoveEmptyEntries);
+            foreach (string line in lines)
+            {
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    tags.Add(line.Trim());
+                }
+            }
+            return ToolboxConfig.NormalizeTags(tags);
         }
 
         private void LoadToolDetail(ToolItem tool)
@@ -517,6 +598,10 @@ namespace unicher
             toolAdminCheckBox.Checked = has && tool.Admin;
             toolArgumentsTextBox.Text = has ? tool.Arguments : string.Empty;
             toolNoteTextBox.Text = has ? tool.Note : string.Empty;
+            toolVersionTextBox.Text = has ? tool.Version : string.Empty;
+            toolSourceTextBox.Text = has ? tool.Source : string.Empty;
+            toolSha256TextBox.Text = has ? tool.Sha256 : string.Empty;
+            toolTagsTextBox.Text = has ? FormatTags(tool.Tags) : string.Empty;
             suppressEvents = false;
             detailDirty = false;
 
@@ -526,6 +611,10 @@ namespace unicher
             toolAdminCheckBox.Enabled = has;
             toolArgumentsTextBox.Enabled = has;
             toolNoteTextBox.Enabled = has;
+            toolVersionTextBox.Enabled = has;
+            toolSourceTextBox.Enabled = has;
+            toolSha256TextBox.Enabled = has;
+            toolTagsTextBox.Enabled = has;
             UpdateToolButtons();
         }
 
@@ -641,6 +730,10 @@ namespace unicher
             tool.Admin = false;
             tool.Arguments = string.Empty;
             tool.Note = string.Empty;
+            tool.Version = string.Empty;
+            tool.Source = string.Empty;
+            tool.Sha256 = string.Empty;
+            tool.Tags = new List<string>();
             AppendTool(category, tool, "已新增工具（尚未保存到文件）。");
         }
 
@@ -791,7 +884,7 @@ namespace unicher
             }
             if (detailDirty && !CommitDetail(false))
             {
-                Status("存在未应用且无效的修改（名称或路径为空），请先修正或还原。");
+                Status("存在未应用且无效的修改（名称、路径不能为空，或 SHA-256 格式不正确），请先修正或还原。");
                 return;
             }
 
@@ -870,12 +963,25 @@ namespace unicher
                 }
                 return false;
             }
+            string sha256 = toolSha256TextBox.Text.Trim();
+            if (sha256.Length > 0 && !ToolboxConfig.IsValidSha256(sha256))
+            {
+                if (announce)
+                {
+                    Status("SHA-256 必须是 64 位十六进制字符，修改未应用。");
+                }
+                return false;
+            }
             currentTool.Name = name;
             currentTool.Path = path;
             currentTool.Type = (string)toolTypeComboBox.SelectedItem;
             currentTool.Admin = toolAdminCheckBox.Checked;
             currentTool.Arguments = toolArgumentsTextBox.Text;
             currentTool.Note = toolNoteTextBox.Text;
+            currentTool.Version = toolVersionTextBox.Text;
+            currentTool.Source = toolSourceTextBox.Text;
+            currentTool.Sha256 = sha256;
+            currentTool.Tags = ParseTags(toolTagsTextBox.Text);
             detailDirty = false;
             dirty = true;
 
@@ -901,7 +1007,7 @@ namespace unicher
         {
             if (detailDirty && !CommitDetail(false))
             {
-                Status("存在未应用且无效的修改（名称或路径为空），请先修正或还原。");
+                Status("存在未应用且无效的修改（名称、路径不能为空，或 SHA-256 格式不正确），请先修正或还原。");
                 return;
             }
 
