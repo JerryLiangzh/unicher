@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -32,6 +34,12 @@ namespace unicher
                 Run("EU04", VerifyUnknownFieldBlocksSave);
                 Run("EU05", VerifyExternalModificationBlocksSave);
                 Run("EU06", VerifyDeletionConfirmationFlow);
+                Run("EU07", VerifyImportThenCancelKeepsConfigUntouched);
+                Run("EU08", VerifyInvalidImportKeepsListUntouched);
+                Run("EU09", VerifyImportWithoutCategoryIsBlocked);
+                Run("EU10", VerifyImportAndSaveReusesSavePath);
+                Run("EU11", VerifyCopyJsonAfterEditingImportedTool);
+                Run("EU12", VerifyImportSaveGateFailure);
             }
             finally
             {
@@ -239,6 +247,362 @@ namespace unicher
             Contains("继续保存", prompts[2], "保存前列出删除项");
             Contains("放弃", prompts[3], "关闭时放弃未保存修改");
             AssertFileBytes(before, path, "全程未写入配置");
+        }
+
+        private static void VerifyImportThenCancelKeepsConfigUntouched()
+        {
+            string dir = NewCaseDirectory("eu07");
+            string path = WriteExternalConfig(dir,
+                "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                "{\"name\":\"T\",\"path\":\".\"}]}]}");
+            byte[] before = File.ReadAllBytes(path);
+            string link = CreateImportFixtures(dir, "导入目标.lnk", "probe.exe", "--flag \"a b\"");
+            string target = FixtureTargetPath(dir, "probe.exe");
+
+            List<string> prompts = new List<string>();
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.ConfirmCallback = delegate(string message, string title)
+                {
+                    prompts.Add(title + "：" + message);
+                    return true;
+                };
+                form.Show();
+                Application.DoEvents();
+
+                ListView toolList = FindByName<ListView>(form, "toolListView");
+                Equal(1, toolList.Items.Count, "初始工具数");
+
+                form.ImportShortcut(link);
+                Application.DoEvents();
+
+                Equal(2, toolList.Items.Count, "导入后工具数");
+                Equal("导入目标", FindByName<TextBox>(form, "toolNameTextBox").Text, "预填名称");
+                Equal(target, FindByName<TextBox>(form, "toolPathTextBox").Text, "预填路径");
+                Equal("--flag \"a b\"",
+                    FindByName<TextBox>(form, "toolArgumentsTextBox").Text, "预填参数");
+                Equal("auto",
+                    FindByName<ComboBox>(form, "toolTypeComboBox").SelectedItem, "预填类型");
+                Equal(false,
+                    FindByName<CheckBox>(form, "toolAdminCheckBox").Checked, "预填权限");
+                Contains("尚未保存",
+                    FindByName<Label>(form, "statusLabel").Text, "导入提示");
+
+                FindByName<Button>(form, "cancelButton").PerformClick();
+                Application.DoEvents();
+            }
+
+            Equal(1, prompts.Count, "只有放弃修改确认");
+            Contains("放弃", prompts[0], "关闭时放弃未保存修改");
+            AssertFileBytes(before, path, "取消后配置字节不变");
+            Equal(1, Directory.GetFiles(dir).Length, "取消后不产生文件");
+        }
+
+        private static void VerifyInvalidImportKeepsListUntouched()
+        {
+            string dir = NewCaseDirectory("eu08");
+            string path = WriteExternalConfig(dir,
+                "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                "{\"name\":\"T\",\"path\":\".\"}]}]}");
+            byte[] before = File.ReadAllBytes(path);
+
+            string fixtures = Path.Combine(dir, "fixtures");
+            Directory.CreateDirectory(fixtures);
+            string fake = Path.Combine(fixtures, "fake.lnk");
+            File.WriteAllText(fake, "not a shortcut", new UTF8Encoding(false));
+            string note = Path.Combine(fixtures, "note.txt");
+            File.WriteAllText(note, "x", new UTF8Encoding(false));
+            string missing = Path.Combine(fixtures, "missing.lnk");
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+
+                ListView toolList = FindByName<ListView>(form, "toolListView");
+                Label status = FindByName<Label>(form, "statusLabel");
+                FindByName<Button>(form, "addToolButton").PerformClick();
+                Application.DoEvents();
+                Equal(2, toolList.Items.Count, "新增后工具数");
+
+                form.ImportShortcut(fake);
+                Application.DoEvents();
+                Equal(2, toolList.Items.Count, "伪造文件不新增工具");
+                Contains("导入失败", status.Text, "伪造文件提示");
+                Equal("新工具",
+                    FindByName<TextBox>(form, "toolNameTextBox").Text, "当前选择未改变");
+
+                form.ImportShortcut(note);
+                Application.DoEvents();
+                Equal(2, toolList.Items.Count, "非 lnk 不新增工具");
+                Contains("导入失败", status.Text, "非 lnk 提示");
+
+                form.ImportShortcut(missing);
+                Application.DoEvents();
+                Equal(2, toolList.Items.Count, "缺失文件不新增工具");
+                Contains("导入失败", status.Text, "缺失文件提示");
+
+                FindByName<Button>(form, "cancelButton").PerformClick();
+                Application.DoEvents();
+            }
+
+            AssertFileBytes(before, path, "失败导入后配置字节不变");
+            Equal(1, Directory.GetFiles(dir).Length, "失败导入不产生配置文件");
+        }
+
+        private static void VerifyImportWithoutCategoryIsBlocked()
+        {
+            string dir = NewCaseDirectory("eu09");
+            string path = WriteExternalConfig(dir, "{\"categories\":[]}");
+            byte[] before = File.ReadAllBytes(path);
+            string link = CreateImportFixtures(dir, "无分类目标.lnk", "probe.exe", string.Empty);
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+
+                ListView toolList = FindByName<ListView>(form, "toolListView");
+                Equal(0, toolList.Items.Count, "无分类时工具列表为空");
+
+                form.ImportShortcut(link);
+                Application.DoEvents();
+
+                Contains("分类",
+                    FindByName<Label>(form, "statusLabel").Text, "无分类提示");
+                Equal(0, toolList.Items.Count, "无分类不新增工具");
+                Equal(0,
+                    FindByName<ListBox>(form, "categoryListBox").Items.Count,
+                    "不自动创建分类");
+
+                FindByName<Button>(form, "cancelButton").PerformClick();
+                Application.DoEvents();
+            }
+
+            AssertFileBytes(before, path, "无分类导入后配置字节不变");
+            Equal(1, Directory.GetFiles(dir).Length, "无分类导入不产生文件");
+        }
+
+        private static void VerifyImportAndSaveReusesSavePath()
+        {
+            string dir = NewCaseDirectory("eu10");
+            string link = CreateImportFixtures(dir, "保存目标.lnk", "probe.exe", "--flag \"a b\"");
+            string target = FixtureTargetPath(dir, "probe.exe");
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+                form.ImportShortcut(link);
+                Application.DoEvents();
+                FindByName<Button>(form, "saveButton").PerformClick();
+                Application.DoEvents();
+            }
+
+            string path = Path.Combine(dir, "toolbox.json");
+            True(File.Exists(path), "保存后生成配置文件");
+            True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "无临时文件残留");
+            Equal(1, Directory.GetFiles(dir).Length, "目录只有配置文件");
+
+            List<ToolItem> tools = ToolboxConfigStore.Load(dir).Config.FlattenTools();
+            Equal(6, tools.Count, "模板 5 个工具加导入 1 个");
+            ToolItem imported = null;
+            foreach (ToolItem tool in tools)
+            {
+                if (tool.Name == "保存目标")
+                {
+                    imported = tool;
+                }
+            }
+            True(imported != null, "导入工具已保存");
+            Equal(target, imported.Path, "导入路径");
+            Equal("--flag \"a b\"", imported.Arguments, "导入参数");
+            Equal("auto", imported.Type, "导入类型");
+            Equal(false, imported.Admin, "导入权限");
+            Equal(string.Empty, imported.Note, "导入说明为空");
+        }
+
+        private static void VerifyCopyJsonAfterEditingImportedTool()
+        {
+            string dir = NewCaseDirectory("eu11");
+            string path = WriteExternalConfig(dir,
+                "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                "{\"name\":\"T\",\"path\":\".\"}]}]}");
+            byte[] before = File.ReadAllBytes(path);
+            string link = CreateImportFixtures(dir, "复制目标.lnk", "probe.exe", string.Empty);
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+                form.ImportShortcut(link);
+                Application.DoEvents();
+
+                FindByName<TextBox>(form, "toolNameTextBox").Text = "改名后";
+                FindByName<TextBox>(form, "toolNoteTextBox").Text = "人工备注";
+                FindByName<Button>(form, "copyJsonButton").PerformClick();
+                Application.DoEvents();
+
+                ListView toolList = FindByName<ListView>(form, "toolListView");
+                Equal("改名后",
+                    toolList.Items[toolList.Items.Count - 1].Text, "复制前已应用修改");
+
+                Label status = FindByName<Label>(form, "statusLabel");
+                if (status.Text.StartsWith("已复制", StringComparison.Ordinal))
+                {
+                    string clip = TryReadClipboard();
+                    if (clip == null)
+                    {
+                        Console.WriteLine("SKIP EU11 剪贴板内容核对：读取剪贴板失败。");
+                    }
+                    else
+                    {
+                        Contains("改名后", clip, "JSON 含最新名称");
+                        Contains("人工备注", clip, "JSON 含最新说明");
+                        True(clip.IndexOf("categories", StringComparison.Ordinal) < 0,
+                            "JSON 不含外层 categories");
+                    }
+                }
+                else
+                {
+                    Contains("复制失败", status.Text, "剪贴板不可用提示");
+                    Console.WriteLine("SKIP EU11 剪贴板内容核对：环境剪贴板不可用。");
+                }
+
+                FindByName<Button>(form, "cancelButton").PerformClick();
+                Application.DoEvents();
+            }
+
+            AssertFileBytes(before, path, "复制不写配置");
+            Equal(1, Directory.GetFiles(dir).Length, "复制不产生文件");
+        }
+
+        private static void VerifyImportSaveGateFailure()
+        {
+            string dir = NewCaseDirectory("eu12");
+            string path = WriteExternalConfig(dir,
+                "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                "{\"name\":\"T\",\"path\":\".\",\"tags\":[\"x\"]}]}]}");
+            byte[] before = File.ReadAllBytes(path);
+            string link = CreateImportFixtures(dir, "门禁目标.lnk", "probe.exe", string.Empty);
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+                form.ImportShortcut(link);
+                Application.DoEvents();
+                FindByName<Button>(form, "saveButton").PerformClick();
+                Application.DoEvents();
+
+                Label status = FindByName<Label>(form, "statusLabel");
+                Contains("阻断", status.Text, "未知字段阻断提示");
+                Contains("tags", status.Text, "未知字段列出位置");
+                True(form.Visible, "阻断后编辑器保持打开");
+
+                FindByName<Button>(form, "cancelButton").PerformClick();
+                Application.DoEvents();
+            }
+
+            AssertFileBytes(before, path, "阻断后配置字节不变");
+            True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "阻断后无临时文件");
+        }
+
+        private static string CreateImportFixtures(
+            string dir,
+            string linkFileName,
+            string targetFileName,
+            string arguments)
+        {
+            string fixtures = Path.Combine(dir, "fixtures");
+            Directory.CreateDirectory(fixtures);
+            string target = Path.Combine(fixtures, targetFileName);
+            File.WriteAllText(target, "probe", new UTF8Encoding(false));
+            string link = Path.Combine(fixtures, linkFileName);
+            CreateShortcut(link, target, arguments, fixtures);
+            return link;
+        }
+
+        private static string FixtureTargetPath(string dir, string targetFileName)
+        {
+            return Path.Combine(Path.Combine(dir, "fixtures"), targetFileName);
+        }
+
+        private static void CreateShortcut(
+            string linkPath,
+            string targetPath,
+            string arguments,
+            string workingDirectory)
+        {
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null)
+            {
+                throw new Exception("当前 Windows 不支持 WScript.Shell。");
+            }
+
+            object shell = null;
+            object shortcut = null;
+            try
+            {
+                shell = Activator.CreateInstance(shellType);
+                shortcut = shellType.InvokeMember(
+                    "CreateShortcut",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.InvokeMethod,
+                    null,
+                    shell,
+                    new object[] { linkPath });
+                Type shortcutType = shortcut.GetType();
+                SetComProperty(shortcutType, shortcut, "TargetPath", targetPath);
+                SetComProperty(shortcutType, shortcut, "Arguments", arguments);
+                SetComProperty(shortcutType, shortcut, "WorkingDirectory", workingDirectory);
+                shortcutType.InvokeMember(
+                    "Save",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.InvokeMethod,
+                    null,
+                    shortcut,
+                    null);
+            }
+            finally
+            {
+                if (shortcut != null)
+                {
+                    Marshal.FinalReleaseComObject(shortcut);
+                }
+                if (shell != null)
+                {
+                    Marshal.FinalReleaseComObject(shell);
+                }
+            }
+        }
+
+        private static void SetComProperty(
+            Type type,
+            object instance,
+            string name,
+            object value)
+        {
+            type.InvokeMember(
+                name,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.SetProperty,
+                null,
+                instance,
+                new object[] { value });
+        }
+
+        private static string TryReadClipboard()
+        {
+            try
+            {
+                return Clipboard.GetText();
+            }
+            catch (ExternalException)
+            {
+                return null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         private static ConfigEditorForm NewEditor(string dir)

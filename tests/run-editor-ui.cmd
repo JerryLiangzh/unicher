@@ -24,7 +24,9 @@ if not exist "tests\.bin" mkdir "tests\.bin"
   "tests\EditorUiRegression.cs" ^
   "src\ToolboxConfig.cs" ^
   "src\ToolLauncher.cs" ^
+  "src\ToolboxAnalysis.cs" ^
   "src\ToolboxConfigStore.cs" ^
+  "src\LnkShortcutReader.cs" ^
   "src\ConfigEditorForm.cs"
 if errorlevel 1 goto test_failed
 
