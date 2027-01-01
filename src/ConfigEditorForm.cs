@@ -54,6 +54,16 @@ namespace unicher
         private Label statusLabel;
         private Button saveButton;
         private Button cancelButton;
+        private TableLayoutPanel toolLayout;
+        private TableLayoutPanel rootLayout;
+        private TableLayoutPanel bottomLayout;
+        private TabControl detailTabs;
+        private TabPage basicPage;
+        private TableLayoutPanel detailLayout;
+        private TableLayoutPanel metadataLayout;
+        private TableLayoutPanel categoryLayout;
+        private FlowLayoutPanel categoryButtons;
+        private bool adjustingEditorLayout;
 
         public ConfigEditorForm(ToolboxConfigSnapshot snapshot)
         {
@@ -67,7 +77,12 @@ namespace unicher
             InitializeWindow();
             BuildInterface();
             EnableFileDrop(this);
-            Shown += delegate { PopulateCategories(0); };
+            Shown += delegate
+            {
+                AdjustEditorLayout();
+                PopulateCategories(0);
+            };
+            Resize += delegate { AdjustEditorLayout(); };
         }
 
         private void InitializeWindow()
@@ -84,7 +99,8 @@ namespace unicher
 
         private void BuildInterface()
         {
-            TableLayoutPanel rootLayout = new TableLayoutPanel();
+            rootLayout = new TableLayoutPanel();
+            rootLayout.Name = "editorRootLayout";
             rootLayout.Dock = DockStyle.Fill;
             rootLayout.Padding = new Padding(10, 10, 10, 8);
             rootLayout.ColumnCount = 1;
@@ -95,6 +111,7 @@ namespace unicher
             Controls.Add(rootLayout);
 
             sourceLabel = new Label();
+            sourceLabel.Name = "sourceLabel";
             sourceLabel.Dock = DockStyle.Fill;
             sourceLabel.TextAlign = ContentAlignment.MiddleLeft;
             sourceLabel.AutoEllipsis = true;
@@ -118,7 +135,8 @@ namespace unicher
 
         private void BuildCategoryPanel(TableLayoutPanel contentLayout)
         {
-            TableLayoutPanel categoryLayout = new TableLayoutPanel();
+            categoryLayout = new TableLayoutPanel();
+            categoryLayout.Name = "categoryLayout";
             categoryLayout.Dock = DockStyle.Fill;
             categoryLayout.Margin = new Padding(0, 0, 8, 0);
             categoryLayout.ColumnCount = 1;
@@ -130,6 +148,7 @@ namespace unicher
             contentLayout.Controls.Add(categoryLayout, 0, 0);
 
             Label categoryLabel = new Label();
+            categoryLabel.Name = "categoryLabel";
             categoryLabel.Text = "分类";
             categoryLabel.Dock = DockStyle.Fill;
             categoryLabel.TextAlign = ContentAlignment.MiddleLeft;
@@ -148,40 +167,44 @@ namespace unicher
             categoryNameTextBox.Margin = new Padding(0, 4, 0, 0);
             categoryLayout.Controls.Add(categoryNameTextBox, 0, 2);
 
-            TableLayoutPanel categoryButtons = new TableLayoutPanel();
+            categoryButtons = new FlowLayoutPanel();
+            categoryButtons.Name = "categoryButtons";
             categoryButtons.Dock = DockStyle.Fill;
+            categoryButtons.FlowDirection = FlowDirection.LeftToRight;
+            categoryButtons.WrapContents = true;
             categoryButtons.Margin = new Padding(0, 4, 0, 0);
-            categoryButtons.ColumnCount = 3;
-            categoryButtons.RowCount = 2;
-            for (int column = 0; column < 3; column++)
-            {
-                categoryButtons.ColumnStyles.Add(
-                    new ColumnStyle(SizeType.Percent, 33.33F));
-            }
-            categoryButtons.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
-            categoryButtons.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
             categoryLayout.Controls.Add(categoryButtons, 0, 3);
 
             applyCategoryNameButton = NewButton("applyCategoryNameButton", "应用改名");
+            applyCategoryNameButton.AutoSize = true;
+            applyCategoryNameButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             applyCategoryNameButton.Click += delegate { ApplyCategoryName(); };
             addCategoryButton = NewButton("addCategoryButton", "新增");
+            addCategoryButton.AutoSize = true;
+            addCategoryButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             addCategoryButton.Click += delegate { AddCategory(); };
             deleteCategoryButton = NewButton("deleteCategoryButton", "删除");
+            deleteCategoryButton.AutoSize = true;
+            deleteCategoryButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             deleteCategoryButton.Click += delegate { DeleteCategory(); };
             moveCategoryUpButton = NewButton("moveCategoryUpButton", "上移");
+            moveCategoryUpButton.AutoSize = true;
+            moveCategoryUpButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             moveCategoryUpButton.Click += delegate { MoveCategory(-1); };
             moveCategoryDownButton = NewButton("moveCategoryDownButton", "下移");
+            moveCategoryDownButton.AutoSize = true;
+            moveCategoryDownButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             moveCategoryDownButton.Click += delegate { MoveCategory(1); };
-            categoryButtons.Controls.Add(applyCategoryNameButton, 0, 0);
-            categoryButtons.Controls.Add(addCategoryButton, 1, 0);
-            categoryButtons.Controls.Add(deleteCategoryButton, 2, 0);
-            categoryButtons.Controls.Add(moveCategoryUpButton, 0, 1);
-            categoryButtons.Controls.Add(moveCategoryDownButton, 1, 1);
+            categoryButtons.Controls.Add(applyCategoryNameButton);
+            categoryButtons.Controls.Add(addCategoryButton);
+            categoryButtons.Controls.Add(deleteCategoryButton);
+            categoryButtons.Controls.Add(moveCategoryUpButton);
+            categoryButtons.Controls.Add(moveCategoryDownButton);
         }
 
         private void BuildToolPanel(TableLayoutPanel contentLayout)
         {
-            TableLayoutPanel toolLayout = new TableLayoutPanel();
+            toolLayout = new TableLayoutPanel();
             toolLayout.Dock = DockStyle.Fill;
             toolLayout.Margin = new Padding(0);
             toolLayout.ColumnCount = 1;
@@ -206,15 +229,17 @@ namespace unicher
             toolListView.SelectedIndexChanged += delegate { OnToolSelected(); };
             toolLayout.Controls.Add(toolListView, 0, 0);
 
-            TabControl detailTabs = new TabControl();
+            detailTabs = new TabControl();
             detailTabs.Name = "detailTabs";
             detailTabs.Dock = DockStyle.Fill;
             toolLayout.Controls.Add(detailTabs, 0, 1);
 
-            TabPage basicPage = new TabPage("基本");
+            basicPage = new TabPage("基本");
+            basicPage.Name = "basicPage";
             detailTabs.TabPages.Add(basicPage);
 
-            TableLayoutPanel detailLayout = new TableLayoutPanel();
+            detailLayout = new TableLayoutPanel();
+            detailLayout.Name = "detailLayout";
             detailLayout.Dock = DockStyle.Fill;
             detailLayout.Padding = new Padding(2);
             detailLayout.ColumnCount = 2;
@@ -244,6 +269,7 @@ namespace unicher
             toolNoteTextBox = NewDetailTextBox("toolNoteTextBox", detailLayout, 4, "说明");
 
             Label adminLabel = NewDetailLabel("权限");
+            adminLabel.Name = "adminLabel";
             detailLayout.Controls.Add(adminLabel, 0, 5);
             toolAdminCheckBox = new CheckBox();
             toolAdminCheckBox.Name = "toolAdminCheckBox";
@@ -255,7 +281,8 @@ namespace unicher
             TabPage metadataPage = new TabPage("元数据");
             detailTabs.TabPages.Add(metadataPage);
 
-            TableLayoutPanel metadataLayout = new TableLayoutPanel();
+            metadataLayout = new TableLayoutPanel();
+            metadataLayout.Name = "metadataLayout";
             metadataLayout.Dock = DockStyle.Fill;
             metadataLayout.Padding = new Padding(2);
             metadataLayout.ColumnCount = 2;
@@ -320,9 +347,173 @@ namespace unicher
             toolButtons.Controls.Add(copyJsonButton);
         }
 
+        // 按内容所需高度调整详情页签与分类按钮区，并按标签首选宽度调整详情/元数据标签列。
+        private void AdjustEditorLayout()
+        {
+            if (adjustingEditorLayout ||
+                toolLayout == null ||
+                detailTabs == null ||
+                basicPage == null ||
+                detailLayout == null ||
+                !detailTabs.IsHandleCreated ||
+                basicPage.ClientSize.Height <= 0 ||
+                detailTabs.Height <= 0)
+            {
+                return;
+            }
+
+            adjustingEditorLayout = true;
+            try
+            {
+                int requiredRowHeight = 0;
+                for (int row = 0; row < detailLayout.RowCount; row++)
+                {
+                    int rowHeight = 0;
+                    Control label = detailLayout.GetControlFromPosition(0, row);
+                    Control input = detailLayout.GetControlFromPosition(1, row);
+                    if (label != null)
+                    {
+                        rowHeight = Math.Max(
+                            rowHeight,
+                            label.GetPreferredSize(Size.Empty).Height + label.Margin.Vertical);
+                    }
+                    if (input != null)
+                    {
+                        rowHeight = Math.Max(
+                            rowHeight,
+                            input.GetPreferredSize(Size.Empty).Height + input.Margin.Vertical);
+                    }
+                    requiredRowHeight = Math.Max(requiredRowHeight, rowHeight);
+                }
+
+                int requiredPageHeight =
+                    requiredRowHeight * detailLayout.RowCount +
+                    detailLayout.Padding.Vertical;
+                int tabChrome = detailTabs.Height - basicPage.ClientSize.Height;
+                int requiredTabHeight = requiredPageHeight + tabChrome + 4;
+                int desiredRowHeight = Math.Max(
+                    250,
+                    requiredTabHeight + detailTabs.Margin.Vertical);
+                if ((int)Math.Round(toolLayout.RowStyles[1].Height) != desiredRowHeight)
+                {
+                    toolLayout.RowStyles[1].Height = desiredRowHeight;
+                }
+
+                AdjustLabelColumn(detailLayout);
+                AdjustLabelColumn(metadataLayout);
+                AdjustCategoryButtonsHeight();
+                AdjustRowHeights();
+            }
+            finally
+            {
+                adjustingEditorLayout = false;
+            }
+        }
+
+        private static void AdjustLabelColumn(TableLayoutPanel layout)
+        {
+            if (layout == null || layout.ColumnStyles.Count == 0)
+            {
+                return;
+            }
+            int width = 100;
+            for (int row = 0; row < layout.RowCount; row++)
+            {
+                Control label = layout.GetControlFromPosition(0, row);
+                if (label == null)
+                {
+                    continue;
+                }
+                Size preferred = label.GetPreferredSize(Size.Empty);
+                width = Math.Max(width, preferred.Width + label.Margin.Horizontal);
+            }
+            if (layout.ColumnStyles[0].SizeType != SizeType.Absolute ||
+                (int)Math.Round(layout.ColumnStyles[0].Width) != width)
+            {
+                layout.ColumnStyles[0].SizeType = SizeType.Absolute;
+                layout.ColumnStyles[0].Width = width;
+            }
+        }
+
+        private void AdjustRowHeights()
+        {
+            SetRowHeight(
+                rootLayout,
+                0,
+                Math.Max(28, sourceLabel.GetPreferredSize(Size.Empty).Height +
+                    sourceLabel.Margin.Vertical));
+
+            Control categoryTitle = categoryLayout == null
+                ? null
+                : categoryLayout.GetControlFromPosition(0, 0);
+            if (categoryTitle != null)
+            {
+                SetRowHeight(
+                    categoryLayout,
+                    0,
+                    Math.Max(26, categoryTitle.GetPreferredSize(Size.Empty).Height +
+                        categoryTitle.Margin.Vertical));
+            }
+            if (categoryNameTextBox != null)
+            {
+                SetRowHeight(
+                    categoryLayout,
+                    2,
+                    Math.Max(30, categoryNameTextBox.GetPreferredSize(Size.Empty).Height +
+                        categoryNameTextBox.Margin.Vertical));
+            }
+            if (bottomLayout != null && statusLabel != null &&
+                saveButton != null && cancelButton != null)
+            {
+                int bottomContentHeight = Math.Max(
+                    statusLabel.GetPreferredSize(Size.Empty).Height + statusLabel.Margin.Vertical,
+                    Math.Max(
+                        saveButton.GetPreferredSize(Size.Empty).Height + saveButton.Margin.Vertical,
+                        cancelButton.GetPreferredSize(Size.Empty).Height + cancelButton.Margin.Vertical));
+                SetRowHeight(
+                    rootLayout,
+                    2,
+                    Math.Max(40, bottomContentHeight + bottomLayout.Margin.Vertical));
+            }
+        }
+
+        private static void SetRowHeight(TableLayoutPanel layout, int row, int height)
+        {
+            if (layout == null || row < 0 || row >= layout.RowStyles.Count)
+            {
+                return;
+            }
+            if (layout.RowStyles[row].SizeType != SizeType.Absolute ||
+                (int)Math.Round(layout.RowStyles[row].Height) != height)
+            {
+                layout.RowStyles[row].SizeType = SizeType.Absolute;
+                layout.RowStyles[row].Height = height;
+            }
+        }
+
+        private void AdjustCategoryButtonsHeight()
+        {
+            if (categoryButtons == null ||
+                categoryLayout == null ||
+                categoryButtons.ClientSize.Width <= 0)
+            {
+                return;
+            }
+            Size preferred = categoryButtons.GetPreferredSize(
+                new Size(categoryButtons.ClientSize.Width, 0));
+            int desiredHeight = Math.Max(
+                64,
+                preferred.Height + categoryButtons.Margin.Vertical);
+            if ((int)Math.Round(categoryLayout.RowStyles[3].Height) != desiredHeight)
+            {
+                categoryLayout.RowStyles[3].Height = desiredHeight;
+            }
+        }
+
         private void BuildBottomBar(TableLayoutPanel rootLayout)
         {
-            TableLayoutPanel bottomLayout = new TableLayoutPanel();
+            bottomLayout = new TableLayoutPanel();
+            bottomLayout.Name = "bottomLayout";
             bottomLayout.Dock = DockStyle.Fill;
             bottomLayout.Margin = new Padding(0, 6, 0, 0);
             bottomLayout.ColumnCount = 3;
