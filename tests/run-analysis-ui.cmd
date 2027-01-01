@@ -14,6 +14,7 @@ if not exist "tests\.bin" mkdir "tests\.bin"
   /platform:anycpu ^
   /optimize+ ^
   /codepage:65001 ^
+  /win32manifest:app.manifest ^
   /out:"tests\.bin\unicher-analysis-ui-regression.exe" ^
   /resource:toolbox.json,unicher.toolbox.json ^
   /reference:System.dll ^

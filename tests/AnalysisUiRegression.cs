@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Runtime.Serialization.Json;
 using System.Text;
@@ -54,6 +55,7 @@ namespace unicher
                 Run("AU01", VerifyAnalysisWindowAndClipboard);
                 Run("AU02", VerifyUnavailableConfiguration);
                 Run("AU03", VerifyReadOnlyBoundary);
+                Run("AU04", VerifyAnalysisLayoutBoundaries);
             }
             finally
             {
@@ -195,6 +197,99 @@ namespace unicher
                 Equal(originalConfigBytes[index], current[index], "配置字节不变");
             }
             Equal(originalFileCount, Directory.GetFiles(caseDirectory).Length, "窗口操作不生成文件");
+        }
+
+        private static void VerifyAnalysisLayoutBoundaries()
+        {
+            ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(caseDirectory);
+            ToolboxConfig config = snapshot.Config;
+            config.FlattenTools();
+            List<ToolboxDiagnostic> warnings = ToolboxDiagnostics.Analyze(config, caseDirectory);
+
+            using (ConfigAnalysisForm form = new ConfigAnalysisForm(
+                snapshot,
+                caseDirectory,
+                warnings))
+            {
+                form.Show();
+                Application.DoEvents();
+
+                TableLayoutPanel pathLayout = FindControl<TableLayoutPanel>(form,
+                    delegate(TableLayoutPanel layout) { return layout.Name == "pathLayout"; });
+                True(pathLayout != null, "AU04 找到路径行布局");
+                Label pathLabel = FindControl<Label>(form,
+                    delegate(Label label) { return label.Name == "pathLabel"; });
+                TextBox pathBox = FindControl<TextBox>(form,
+                    delegate(TextBox textBox) { return textBox.Name == "configPathTextBox"; });
+                Label summary = FindControl<Label>(form,
+                    delegate(Label label) { return label.Name == "summaryLabel"; });
+                Label copyStatus = FindControl<Label>(form,
+                    delegate(Label label) { return label.Name == "copyStatusLabel"; });
+                FlowLayoutPanel buttonLayout = FindControl<FlowLayoutPanel>(form,
+                    delegate(FlowLayoutPanel layout) { return layout.Name == "buttonLayout"; });
+                Button copy = FindControl<Button>(form,
+                    delegate(Button button) { return button.Name == "copyButton"; });
+                Button close = FindControl<Button>(form,
+                    delegate(Button button) { return button.Name == "closeButton"; });
+                ListView list = FindControl<ListView>(form,
+                    delegate(ListView view) { return view.Name == "targetListView"; });
+                TabControl tabs = FindControl<TabControl>(form,
+                    delegate(TabControl control) { return control.Name == "analysisTabs"; });
+                True(pathLayout != null && pathLabel != null && pathBox != null &&
+                    summary != null && copyStatus != null && buttonLayout != null &&
+                    copy != null && close != null && list != null && tabs != null,
+                    "AU04 找到分析窗口关键控件");
+
+                Size summaryPreferred = summary.GetPreferredSize(Size.Empty);
+                Size pathPreferred = pathBox.GetPreferredSize(Size.Empty);
+                True(summary.Height >= summaryPreferred.Height,
+                    "AU04 摘要高度覆盖两行文本");
+                True(pathLayout.Height >= pathPreferred.Height + pathBox.Margin.Vertical,
+                    "AU04 路径行高度覆盖文本框与边距");
+                True(pathBox.Bottom <= pathLayout.ClientSize.Height &&
+                    pathLabel.Bottom <= pathLayout.ClientSize.Height,
+                    "AU04 路径标签和文本框位于路径行内");
+                True(pathLayout.Bottom <= summary.Top,
+                    "AU04 路径行不与摘要行重叠");
+                True(copyStatus.Height >= copyStatus.GetPreferredSize(Size.Empty).Height,
+                    "AU04 复制状态文本高度完整");
+                True(buttonLayout.Height >= copy.Height + copy.Margin.Vertical,
+                    "AU04 按钮区高度覆盖按钮与上边距");
+                True(copy.Bottom <= buttonLayout.ClientSize.Height &&
+                    close.Bottom <= buttonLayout.ClientSize.Height,
+                    "AU04 底部按钮位于按钮区边界内");
+
+                float scale = form.CurrentAutoScaleDimensions.Width / 96F;
+                if (scale <= 0F)
+                {
+                    scale = 1F;
+                }
+                int[] logicalWidths = new int[] { 120, 75, 160, 100, 220, 360 };
+                string columnText = string.Empty;
+                for (int index = 0; index < logicalWidths.Length; index++)
+                {
+                    int expected = (int)Math.Round(logicalWidths[index] * scale);
+                    Equal(expected, list.Columns[index].Width,
+                        "AU04 DPI 列宽 " + list.Columns[index].Text);
+                    if (columnText.Length > 0)
+                    {
+                        columnText += ",";
+                    }
+                    columnText += list.Columns[index].Width;
+                }
+
+                tabs.SelectedIndex = 1;
+                Application.DoEvents();
+                TextBox diagnostics = FindControl<TextBox>(form,
+                    delegate(TextBox textBox) { return textBox.Name == "diagnosticsTextBox"; });
+                True(diagnostics != null && diagnostics.Width > 0 && diagnostics.Height > 0,
+                    "AU04 配置诊断页文本框具有可用边界");
+                Console.WriteLine("  AU04 行高=[" + summary.Height + "," +
+                    pathLayout.Height + "," + copyStatus.Height + "," + buttonLayout.Height +
+                    "] 列宽=[" + columnText + "] scale=" + scale.ToString("0.##"));
+                form.Close();
+                Application.DoEvents();
+            }
         }
 
         private static Button FindCopyButton(Control root)

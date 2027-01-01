@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -42,6 +43,8 @@ namespace unicher
                 Run("EU12", VerifyImportSaveGateFailure);
                 Run("EU13", VerifyMetadataEditAndSave);
                 Run("EU14", VerifyInvalidHashBlocksApply);
+                Run("EU15", VerifyDetailPermissionRowFitsContent);
+                Run("EU16", VerifyCompleteEditorLayoutBoundaries);
             }
             finally
             {
@@ -576,6 +579,183 @@ namespace unicher
 
             AssertFileBytes(before, path, "非法 SHA-256 未写入配置");
             Equal(1, Directory.GetFiles(dir).Length, "非法 SHA-256 不产生额外文件");
+        }
+
+        private static void VerifyDetailPermissionRowFitsContent()
+        {
+            string dir = NewCaseDirectory("eu15");
+            string path = WriteExternalConfig(dir,
+                "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                "{\"name\":\"T\",\"path\":\".\"}]}]}");
+            byte[] before = File.ReadAllBytes(path);
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+                AssertDetailPermissionRowFits(form, "EU15");
+                FindByName<Button>(form, "cancelButton").PerformClick();
+                Application.DoEvents();
+            }
+
+            AssertFileBytes(before, path, "布局检查后配置字节不变");
+            Equal(1, Directory.GetFiles(dir).Length, "布局检查不产生额外文件");
+        }
+
+        private static void AssertDetailPermissionRowFits(ConfigEditorForm form, string label)
+        {
+            Label adminLabel = FindByName<Label>(form, "adminLabel");
+            CheckBox adminCheckBox = FindByName<CheckBox>(form, "toolAdminCheckBox");
+            TabControl detailTabs = FindByName<TabControl>(form, "detailTabs");
+            True(detailTabs.Height > 0, label + " 详情页签具有高度");
+            TableLayoutPanel detailLayout = detailTabs.SelectedTab.Controls.Count > 0
+                ? detailTabs.SelectedTab.Controls[0] as TableLayoutPanel
+                : null;
+            True(detailLayout != null, label + " 找到基本页详情布局");
+
+            int[] rowHeights = detailLayout.GetRowHeights();
+            Equal(6, rowHeights.Length, label + " 基本页详情行数");
+            int labelRequired = adminLabel.GetPreferredSize(Size.Empty).Height +
+                adminLabel.Margin.Vertical;
+            int checkBoxRequired = adminCheckBox.GetPreferredSize(Size.Empty).Height +
+                adminCheckBox.Margin.Vertical;
+            True(rowHeights[5] >= Math.Max(labelRequired, checkBoxRequired),
+                label + " 权限行高度覆盖内容所需高度");
+
+            Size labelPreferred = adminLabel.GetPreferredSize(Size.Empty);
+            Size checkBoxPreferred = adminCheckBox.GetPreferredSize(Size.Empty);
+            Console.WriteLine("  EU15 FontHeight=" + form.Font.Height +
+                " Form=" + form.Size +
+                " tabs=" + detailTabs.Height +
+                " page=" + detailTabs.SelectedTab.ClientSize.Height +
+                " row5=" + rowHeights[5] +
+                " label=" + adminLabel.Size + "/" + labelPreferred +
+                " check=" + adminCheckBox.Size + "/" + checkBoxPreferred);
+            True(adminLabel.Width >= labelPreferred.Width && adminLabel.Height >= labelPreferred.Height,
+                label + " 权限标签显示边界完整");
+            True(adminCheckBox.Width >= checkBoxPreferred.Width &&
+                adminCheckBox.Height >= checkBoxPreferred.Height,
+                label + " 权限复选框显示边界完整");
+            True(adminLabel.Bottom <= detailLayout.ClientSize.Height,
+                label + " 权限标签位于详情区边界内");
+            True(adminCheckBox.Bottom <= detailLayout.ClientSize.Height,
+                label + " 权限复选框位于详情区边界内");
+        }
+
+        private static void VerifyCompleteEditorLayoutBoundaries()
+        {
+            string dir = NewCaseDirectory("eu16");
+            string path = WriteExternalConfig(dir,
+                "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                "{\"name\":\"T\",\"path\":\".\"}]}]}");
+            byte[] before = File.ReadAllBytes(path);
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+                AssertEditorLayoutFits(form, "EU16");
+
+                TabControl tabs = FindByName<TabControl>(form, "detailTabs");
+                tabs.SelectedIndex = 1;
+                Application.DoEvents();
+                Label shaLabel = FindControl<Label>(form,
+                    delegate(Label label) { return label.Text == "SHA-256"; });
+                True(shaLabel != null, "EU16 找到 SHA-256 标签");
+                Size shaPreferred = shaLabel.GetPreferredSize(Size.Empty);
+                Console.WriteLine("  EU16 metadata 页 SHA-256 标签=" + shaLabel.Size +
+                    "/" + shaPreferred);
+                True(shaLabel.Width >= shaPreferred.Width &&
+                    shaLabel.Height >= shaPreferred.Height,
+                    "EU16 元数据页 SHA-256 标签宽度和高度完整");
+
+                FindByName<Button>(form, "cancelButton").PerformClick();
+                Application.DoEvents();
+            }
+
+            AssertFileBytes(before, path, "EU16 布局检查后配置字节不变");
+            Equal(1, Directory.GetFiles(dir).Length, "EU16 布局检查不产生额外文件");
+        }
+
+        private static void AssertEditorLayoutFits(ConfigEditorForm form, string label)
+        {
+            Label sourceLabel = FindByName<Label>(form, "sourceLabel");
+            Size sourcePreferred = sourceLabel.GetPreferredSize(Size.Empty);
+            True(sourceLabel.Height >= sourcePreferred.Height,
+                label + " 配置来源行高度覆盖文本");
+
+            Label categoryLabel = FindByName<Label>(form, "categoryLabel");
+            Size categoryPreferred = categoryLabel.GetPreferredSize(Size.Empty);
+            True(categoryLabel.Width >= categoryPreferred.Width &&
+                categoryLabel.Height >= categoryPreferred.Height,
+                label + " 分类标题完整显示");
+
+            TextBox categoryName = FindByName<TextBox>(form, "categoryNameTextBox");
+            FlowLayoutPanel categoryButtons = FindByName<FlowLayoutPanel>(form, "categoryButtons");
+            TableLayoutPanel categoryLayout = FindByName<TableLayoutPanel>(form, "categoryLayout");
+            int[] categoryRows = categoryLayout.GetRowHeights();
+            True(categoryRows[2] >= categoryName.GetPreferredSize(Size.Empty).Height +
+                categoryName.Margin.Vertical,
+                label + " 分类名输入行高度覆盖输入框");
+            True(categoryName.Bottom <= categoryButtons.Top,
+                label + " 分类名输入框不与分类按钮区重叠");
+
+            string[] categoryButtonNames = new string[]
+            {
+                "applyCategoryNameButton", "addCategoryButton",
+                "deleteCategoryButton", "moveCategoryUpButton", "moveCategoryDownButton"
+            };
+            string buttonSizes = string.Empty;
+            foreach (string name in categoryButtonNames)
+            {
+                Button button = FindByName<Button>(form, name);
+                Size preferred = button.GetPreferredSize(Size.Empty);
+                True(button.Width >= preferred.Width && button.Height >= preferred.Height,
+                    label + " 分类按钮 " + button.Text + " 边界完整");
+                True(button.Right <= categoryButtons.ClientSize.Width &&
+                    button.Bottom <= categoryButtons.ClientSize.Height,
+                    label + " 分类按钮 " + button.Text + " 位于按钮区边界内");
+                if (buttonSizes.Length > 0)
+                {
+                    buttonSizes += ",";
+                }
+                buttonSizes += button.Text + "=" + button.Width + "x" + button.Height;
+            }
+            True(categoryButtons.Height >= categoryButtons.GetPreferredSize(
+                new Size(categoryButtons.ClientSize.Width, 0)).Height,
+                label + " 分类按钮区高度覆盖换行后的按钮");
+
+            Label statusLabel = FindByName<Label>(form, "statusLabel");
+            True(statusLabel.Height >= statusLabel.GetPreferredSize(Size.Empty).Height,
+                label + " 底部状态文本高度完整");
+            Button saveButton = FindByName<Button>(form, "saveButton");
+            Button cancelButton = FindByName<Button>(form, "cancelButton");
+            True(saveButton.Height >= saveButton.GetPreferredSize(Size.Empty).Height &&
+                cancelButton.Height >= cancelButton.GetPreferredSize(Size.Empty).Height,
+                label + " 底部保存/取消按钮高度完整");
+
+            Console.WriteLine("  EU16 来源行高=" + sourceLabel.Height +
+                " 分类按钮=[" + buttonSizes + "]" +
+                " 分类按钮区=" + categoryButtons.Size +
+                " 底部按钮高=" + saveButton.Height);
+        }
+
+        private static T FindControl<T>(Control root, Func<T, bool> predicate) where T : Control
+        {
+            foreach (Control child in root.Controls)
+            {
+                T match = child as T;
+                if (match != null && predicate(match))
+                {
+                    return match;
+                }
+                T nested = FindControl(child, predicate);
+                if (nested != null)
+                {
+                    return nested;
+                }
+            }
+            return null;
         }
 
         private static string CreateImportFixtures(
