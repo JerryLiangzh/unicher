@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Unicher Logo">
+  <title>Unicher — Windows Universal Launcher</title>
+  <!-- Background rounded tile (Windows Fluent cobalt blue) -->
+  <rect x="12" y="12" width="232" height="232" rx="52" fill="#0067C0"/>
+
+  <!-- Left curly brace '{' representing local JSON config -->
+  <path
+    d="M 96 60 H 88 Q 68 60 68 82 V 104 Q 68 128 48 128 Q 68 128 68 152 V 174 Q 68 196 88 196 H 96"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-width="18"
+    stroke-linecap="butt"
+    stroke-linejoin="round"
+  />
+
+  <!-- Right curly brace '}' -->
+  <path
+    d="M 160 60 H 168 Q 188 60 188 82 V 104 Q 188 128 208 128 Q 188 128 188 152 V 174 Q 188 196 168 196 H 160"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-width="18"
+    stroke-linecap="butt"
+    stroke-linejoin="round"
+  />
+
+  <!-- Center notched launch cursor -->
+  <polygon
+    points="102,88 166,128 102,168 118,128"
+    fill="#38BDF8"
+  />
+</svg>

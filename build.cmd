@@ -15,6 +15,7 @@ if not exist "dist" mkdir "dist"
   /optimize+ ^
   /codepage:65001 ^
   /win32manifest:app.manifest ^
+  /win32icon:assets\unicher.ico ^
   /out:"dist\unicher.exe" ^
   /resource:toolbox.json,unicher.toolbox.json ^
   /reference:System.dll ^

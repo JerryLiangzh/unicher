@@ -10,6 +10,11 @@ namespace unicher
     public sealed class MainForm : Form
     {
         private const string AllCategories = "全部";
+        private const string AboutTitle = "关于 Unicher";
+        private const string AboutApplicationName = "Unicher";
+        private const string AboutAuthor = "JerryLiangzh";
+        private const string AboutProjectAddress = "JerryLiangzh/unicher@GitHub";
+        private const string AboutSummary = "轻量、便携、由本地 JSON 驱动的 Windows 通用启动器";
 
         private readonly string baseDirectory;
         private readonly string configPath;
@@ -30,8 +35,23 @@ namespace unicher
             configPath = Path.Combine(baseDirectory, ToolboxConfigStore.ConfigFileName);
 
             InitializeWindow();
+            ApplyApplicationIcon();
             BuildInterface();
             Shown += delegate { ReloadConfiguration(); };
+        }
+
+        private void ApplyApplicationIcon()
+        {
+            try
+            {
+                System.Drawing.Icon applicationIcon =
+                    System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                Icon = applicationIcon != null ? applicationIcon : SystemIcons.Application;
+            }
+            catch (Exception)
+            {
+                Icon = SystemIcons.Application;
+            }
         }
 
         private void InitializeWindow()
@@ -53,27 +73,36 @@ namespace unicher
             rootLayout.Padding = new Padding(8, 8, 8, 4);
             rootLayout.ColumnCount = 1;
             rootLayout.RowCount = 3;
-            rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26F));
+            rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(rootLayout);
 
             TableLayoutPanel topLayout = new TableLayoutPanel();
             topLayout.Dock = DockStyle.Fill;
+            topLayout.AutoSize = true;
+            topLayout.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            topLayout.Padding = new Padding(0, 3, 0, 2);
             topLayout.Margin = new Padding(0);
             topLayout.ColumnCount = 3;
-            topLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52F));
+            topLayout.RowCount = 1;
+            topLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            topLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             topLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            topLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82F));
+            topLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             rootLayout.Controls.Add(topLayout, 0, 0);
 
             Label searchLabel = new Label();
+            searchLabel.Name = "searchLabel";
             searchLabel.Text = "搜索：";
-            searchLabel.Dock = DockStyle.Fill;
+            searchLabel.AutoSize = true;
+            searchLabel.Anchor = AnchorStyles.Left;
+            searchLabel.Margin = new Padding(0, 3, 6, 3);
             searchLabel.TextAlign = ContentAlignment.MiddleLeft;
             topLayout.Controls.Add(searchLabel, 0, 0);
 
             searchTextBox = new TextBox();
+            searchTextBox.Name = "searchTextBox";
             searchTextBox.Dock = DockStyle.Fill;
             searchTextBox.Margin = new Padding(3, 5, 3, 3);
             searchTextBox.TextChanged += delegate { RefreshToolList(); };
@@ -81,8 +110,11 @@ namespace unicher
             topLayout.Controls.Add(searchTextBox, 1, 0);
 
             Button reloadButton = new Button();
+            reloadButton.Name = "reloadButton";
             reloadButton.Text = "重新加载";
-            reloadButton.Dock = DockStyle.Fill;
+            reloadButton.AutoSize = true;
+            reloadButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            reloadButton.Anchor = AnchorStyles.Left;
             reloadButton.Margin = new Padding(3, 3, 0, 3);
             reloadButton.Click += delegate { ReloadConfiguration(); };
             topLayout.Controls.Add(reloadButton, 2, 0);
@@ -173,16 +205,21 @@ namespace unicher
             toolListView.ContextMenuStrip = contextMenu;
 
             StatusStrip statusStrip = new StatusStrip();
+            statusStrip.Name = "statusStrip";
             statusStrip.Dock = DockStyle.Fill;
+            statusStrip.AutoSize = true;
             statusStrip.SizingGrip = false;
             statusLabel = new ToolStripStatusLabel();
+            statusLabel.Name = "statusLabel";
             statusLabel.Spring = true;
             statusLabel.TextAlign = ContentAlignment.MiddleLeft;
             statusStrip.Items.Add(statusLabel);
             rootLayout.Controls.Add(statusStrip, 0, 2);
 
             MenuStrip mainMenu = new MenuStrip();
+            mainMenu.Name = "mainMenu";
             ToolStripMenuItem configurationMenu = new ToolStripMenuItem("配置(&C)");
+            configurationMenu.Name = "configurationMenu";
             ToolStripMenuItem editItem = new ToolStripMenuItem("编辑配置(&E)...");
             editItem.ShortcutKeys = Keys.F7;
             editItem.Click += delegate { ShowConfigEditor(); };
@@ -191,9 +228,35 @@ namespace unicher
             analysisItem.Click += delegate { ShowConfigurationAnalysis(); };
             configurationMenu.DropDownItems.Add(editItem);
             configurationMenu.DropDownItems.Add(analysisItem);
+            ToolStripMenuItem aboutMenu = new ToolStripMenuItem("关于");
+            aboutMenu.Name = "aboutMenu";
+            aboutMenu.Click += delegate { ShowAbout(); };
             mainMenu.Items.Add(configurationMenu);
+            mainMenu.Items.Add(aboutMenu);
             MainMenuStrip = mainMenu;
             Controls.Add(mainMenu);
+        }
+
+        private static string BuildAboutText()
+        {
+            StringBuilder message = new StringBuilder();
+            message.AppendLine(AboutApplicationName);
+            message.Append("版本：").AppendLine(Application.ProductVersion);
+            message.Append("作者：").AppendLine(AboutAuthor);
+            message.Append("项目地址：").AppendLine(AboutProjectAddress);
+            message.Append(AboutSummary);
+            return message.ToString();
+        }
+
+        private void ShowAbout()
+        {
+            MessageBox.Show(
+                this,
+                BuildAboutText(),
+                AboutTitle,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            Activate();
         }
 
         private void ReloadConfiguration()

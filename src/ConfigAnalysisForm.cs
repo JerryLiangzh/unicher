@@ -21,6 +21,10 @@ namespace unicher
         private TextBox diagnosticsTextBox;
         private Button copyButton;
         private Label copyStatusLabel;
+        private TableLayoutPanel rootLayout;
+        private TableLayoutPanel pathLayout;
+        private FlowLayoutPanel buttonLayout;
+        private Button closeButton;
 
         public ConfigAnalysisForm(
             ToolboxConfigSnapshot snapshot,
@@ -49,6 +53,7 @@ namespace unicher
             PopulateAnalysis();
             Shown += delegate
             {
+                AdjustAnalysisLayout();
                 ScaleTargetColumns();
                 if (targetListView.Items.Count > 0)
                 {
@@ -57,6 +62,7 @@ namespace unicher
                 }
                 UpdateCopyButton();
             };
+            Resize += delegate { AdjustAnalysisLayout(); };
         }
 
         private void InitializeWindow()
@@ -73,7 +79,8 @@ namespace unicher
 
         private void BuildInterface()
         {
-            TableLayoutPanel rootLayout = new TableLayoutPanel();
+            rootLayout = new TableLayoutPanel();
+            rootLayout.Name = "analysisRootLayout";
             rootLayout.Dock = DockStyle.Fill;
             rootLayout.Padding = new Padding(10);
             rootLayout.ColumnCount = 1;
@@ -85,22 +92,28 @@ namespace unicher
             rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
             Controls.Add(rootLayout);
 
-            TableLayoutPanel pathLayout = new TableLayoutPanel();
+            pathLayout = new TableLayoutPanel();
+            pathLayout.Name = "pathLayout";
             pathLayout.Dock = DockStyle.Fill;
             pathLayout.Margin = new Padding(0);
             pathLayout.ColumnCount = 2;
+            pathLayout.RowCount = 1;
+            pathLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             pathLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pathLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             rootLayout.Controls.Add(pathLayout, 0, 0);
 
             Label pathLabel = new Label();
+            pathLabel.Name = "pathLabel";
             pathLabel.Text = "配置文件：";
             pathLabel.AutoSize = true;
-            pathLabel.Dock = DockStyle.Fill;
+            pathLabel.Anchor = AnchorStyles.Left;
+            pathLabel.Margin = new Padding(0, 0, 6, 0);
             pathLabel.TextAlign = ContentAlignment.MiddleLeft;
             pathLayout.Controls.Add(pathLabel, 0, 0);
 
             configPathTextBox = new TextBox();
+            configPathTextBox.Name = "configPathTextBox";
             configPathTextBox.ReadOnly = true;
             configPathTextBox.BackColor = SystemColors.Window;
             configPathTextBox.Dock = DockStyle.Fill;
@@ -109,11 +122,13 @@ namespace unicher
             pathLayout.Controls.Add(configPathTextBox, 1, 0);
 
             summaryLabel = new Label();
+            summaryLabel.Name = "summaryLabel";
             summaryLabel.Dock = DockStyle.Fill;
             summaryLabel.TextAlign = ContentAlignment.MiddleLeft;
             rootLayout.Controls.Add(summaryLabel, 0, 1);
 
             TabControl tabControl = new TabControl();
+            tabControl.Name = "analysisTabs";
             tabControl.Dock = DockStyle.Fill;
             rootLayout.Controls.Add(tabControl, 0, 2);
 
@@ -121,6 +136,7 @@ namespace unicher
             tabControl.TabPages.Add(targetsPage);
 
             targetListView = new ListView();
+            targetListView.Name = "targetListView";
             targetListView.Dock = DockStyle.Fill;
             targetListView.View = View.Details;
             targetListView.FullRowSelect = true;
@@ -141,6 +157,7 @@ namespace unicher
             tabControl.TabPages.Add(diagnosticsPage);
 
             diagnosticsTextBox = new TextBox();
+            diagnosticsTextBox.Name = "diagnosticsTextBox";
             diagnosticsTextBox.Dock = DockStyle.Fill;
             diagnosticsTextBox.Multiline = true;
             diagnosticsTextBox.ReadOnly = true;
@@ -150,19 +167,22 @@ namespace unicher
             diagnosticsPage.Controls.Add(diagnosticsTextBox);
 
             copyStatusLabel = new Label();
+            copyStatusLabel.Name = "copyStatusLabel";
             copyStatusLabel.Dock = DockStyle.Fill;
             copyStatusLabel.TextAlign = ContentAlignment.MiddleLeft;
             copyStatusLabel.AutoEllipsis = true;
             rootLayout.Controls.Add(copyStatusLabel, 0, 3);
 
-            FlowLayoutPanel buttonLayout = new FlowLayoutPanel();
+            buttonLayout = new FlowLayoutPanel();
+            buttonLayout.Name = "buttonLayout";
             buttonLayout.Dock = DockStyle.Fill;
             buttonLayout.FlowDirection = FlowDirection.RightToLeft;
             buttonLayout.WrapContents = false;
             buttonLayout.Margin = new Padding(0);
             rootLayout.Controls.Add(buttonLayout, 0, 4);
 
-            Button closeButton = new Button();
+            closeButton = new Button();
+            closeButton.Name = "closeButton";
             closeButton.Text = "关闭";
             closeButton.AutoSize = true;
             closeButton.DialogResult = DialogResult.Cancel;
@@ -170,6 +190,7 @@ namespace unicher
             buttonLayout.Controls.Add(closeButton);
 
             copyButton = new Button();
+            copyButton.Name = "copyButton";
             copyButton.Text = "复制所选目标 JSON";
             copyButton.AutoSize = true;
             copyButton.Margin = new Padding(0, 4, 8, 0);
@@ -179,10 +200,75 @@ namespace unicher
             CancelButton = closeButton;
         }
 
+        // 各固定行按实际字体和按钮首选尺寸调整，避免 200% 缩放下文本或按钮被裁切。
+        private void AdjustAnalysisLayout()
+        {
+            if (rootLayout == null ||
+                pathLayout == null ||
+                summaryLabel == null ||
+                copyStatusLabel == null ||
+                buttonLayout == null ||
+                copyButton == null ||
+                closeButton == null ||
+                configPathTextBox == null)
+            {
+                return;
+            }
+
+            int pathHeight = configPathTextBox.GetPreferredSize(Size.Empty).Height +
+                configPathTextBox.Margin.Vertical;
+            Control pathLabel = pathLayout.GetControlFromPosition(0, 0);
+            if (pathLabel != null)
+            {
+                pathHeight = Math.Max(
+                    pathHeight,
+                    pathLabel.GetPreferredSize(Size.Empty).Height + pathLabel.Margin.Vertical);
+            }
+            SetRowHeight(rootLayout, 0, Math.Max(32, pathHeight));
+
+            SetRowHeight(
+                rootLayout,
+                1,
+                Math.Max(54, summaryLabel.GetPreferredSize(Size.Empty).Height +
+                    summaryLabel.Margin.Vertical));
+
+            SetRowHeight(
+                rootLayout,
+                3,
+                Math.Max(28, copyStatusLabel.GetPreferredSize(Size.Empty).Height +
+                    copyStatusLabel.Margin.Vertical));
+
+            int buttonHeight = Math.Max(
+                closeButton.GetPreferredSize(Size.Empty).Height + closeButton.Margin.Vertical,
+                copyButton.GetPreferredSize(Size.Empty).Height + copyButton.Margin.Vertical);
+            SetRowHeight(
+                rootLayout,
+                4,
+                Math.Max(40, buttonHeight + buttonLayout.Margin.Vertical));
+        }
+
+        private static void SetRowHeight(TableLayoutPanel layout, int row, int height)
+        {
+            if (layout == null || row < 0 || row >= layout.RowStyles.Count)
+            {
+                return;
+            }
+            if (layout.RowStyles[row].SizeType != SizeType.Absolute ||
+                (int)Math.Round(layout.RowStyles[row].Height) != height)
+            {
+                layout.RowStyles[row].SizeType = SizeType.Absolute;
+                layout.RowStyles[row].Height = height;
+            }
+        }
+
         private void ScaleTargetColumns()
         {
             int[] logicalWidths = new int[] { 120, 75, 160, 100, 220, 360 };
-            float scale = DeviceDpi / 96F;
+            float scale = CurrentAutoScaleDimensions.Width / 96F;
+            if (scale <= 0F)
+            {
+                scale = 1F;
+            }
             for (int index = 0; index < logicalWidths.Length; index++)
             {
                 targetListView.Columns[index].Width =

@@ -22,11 +22,12 @@ Unicher 是个人使用的 Windows 通用启动器，名称取自 **Universal La
 
 前置条件：64 位 Windows 10/11 和 .NET Framework 4.8。构建不需要 Visual Studio、NuGet 或额外 SDK。
 
-1. 在项目根目录运行 `build.cmd`，生成 `dist\unicher.exe`；默认配置模板已作为资源嵌入 EXE，构建不再复制 `toolbox.json`。
+1. 在项目根目录运行 `build.cmd`，生成 `dist\unicher.exe`；默认配置模板已作为资源嵌入 EXE，应用图标由 `assets\unicher.ico` 通过 `/win32icon` 嵌入 EXE，构建不再复制 `toolbox.json` 或图标文件到发布目录。
 2. 运行 `dist\unicher.exe`。没有同目录 `toolbox.json` 时使用内置默认模板，首次运行不生成文件。
 3. 按 `F7`（或“配置 → 编辑配置”）修改分类和工具，显式点击“保存”后才在 EXE 同目录创建或更新 `toolbox.json`。
    编辑器内可把单个 `.lnk` 拖入窗口或用“导入 LNK…”只读解析并预填新工具，也可用“复制 JSON”复制当前工具片段；两者都不写配置。
    编辑器“元数据”页可记录版本、来源、预期 SHA-256 和标签；标签参与搜索，SHA-256 只能从主窗口右键手动核对本地文件。
+   主菜单“配置”右侧提供“关于”入口，以原生模态消息框显示 Unicher、运行时读取的产品版本、作者、项目地址和一句简介，不联网、不写配置。
 4. 也可手工编辑 `dist\toolbox.json`，修改后按 F5 重新加载。
 5. 如需便携工具，可自行放入 `dist\tools\`，并在配置中使用相对路径。
 
@@ -35,8 +36,8 @@ Unicher 是个人使用的 Windows 通用启动器，名称取自 **Universal La
 ## 验证
 
 - 运行 `tests\run-core.cmd`，执行 97 项核心回归（含工具元数据、SHA-256 核对、配置来源、保存写盘、未知字段扫描与 LNK 导入解析）。
-- 运行 `tests\run-analysis-ui.cmd`，执行 3 项进程内分析窗口检查；系统剪贴板不可用时会明确输出 `SKIP`，不计为真实复制通过。
-- 运行 `tests\run-editor-ui.cmd`，执行 14 项进程内配置编辑器检查（含 LNK 导入、元数据编辑与复制 JSON）。
-- 运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\UiDiagnostics.ps1`，执行 9 项真实窗口检查，并生成主窗口、只读分析窗口和配置编辑器截图。
+- 运行 `tests\run-analysis-ui.cmd`，执行 4 项进程内分析窗口检查（含布局边界与 DPI 列宽 `AU04`）；系统剪贴板不可用时会明确输出 `SKIP`，不计为真实复制通过。
+- 运行 `tests\run-editor-ui.cmd`，执行 16 项进程内配置编辑器检查（含 LNK 导入、元数据编辑、复制 JSON，以及来源行、分类操作区、元数据标签列与底部按钮等布局边界）。
+- 运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\UiDiagnostics.ps1`，执行 18 项真实窗口检查（含主窗口布局边界、关于入口 AB01–AB04、只读分析窗口布局 UI13、配置编辑器布局 UI14、单独 EXE 隔离运行与应用图标检查），并生成主窗口、只读分析窗口、配置编辑器与关于消息框截图。
 
 自动检查不能替代 UAC、真实 Shell 关联、完整 DPI、第三方工具和候选观察等人工系统验收；截图和外部编辑器中的剪贴板内容也需人工复核。
