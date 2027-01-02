@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Xml;
 
 namespace unicher
 {
@@ -210,7 +212,12 @@ namespace unicher
                 new DataContractJsonSerializer(typeof(ToolboxConfig));
             using (MemoryStream stream = new MemoryStream())
             {
-                serializer.WriteObject(stream, config);
+                using (XmlDictionaryWriter writer = JsonReaderWriterFactory.CreateJsonWriter(
+                    stream, new UTF8Encoding(false), false, true))
+                {
+                    serializer.WriteObject(writer, config);
+                    writer.Flush();
+                }
                 return stream.ToArray();
             }
         }
