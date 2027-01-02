@@ -272,6 +272,83 @@ public static class UnicherUiTestNative
         EnumChildWindows(parent, callback, IntPtr.Zero);
         return longest;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WindowRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out WindowRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam,
+        uint flags, uint timeout, out IntPtr result);
+
+    public static int[] GetWindowRectValues(IntPtr hWnd)
+    {
+        WindowRect rect;
+        GetWindowRect(hWnd, out rect);
+        return new int[] { rect.Left, rect.Top, rect.Right, rect.Bottom };
+    }
+
+    public static int GetSelectedListViewIndex(IntPtr listHandle)
+    {
+        IntPtr result = SendMessage(listHandle, 0x100C, (IntPtr)(-1), (IntPtr)2);
+        return result.ToInt32();
+    }
+
+    public static string[] GetVisibleProcessWindows(uint processId)
+    {
+        List<string> lines = new List<string>();
+        EnumWindowsProc callback = delegate(IntPtr hWnd, IntPtr lParam)
+        {
+            uint ownerPid;
+            GetWindowThreadProcessId(hWnd, out ownerPid);
+            if (ownerPid != processId || !IsWindowVisible(hWnd))
+            {
+                return true;
+            }
+            StringBuilder className = new StringBuilder(256);
+            GetClassName(hWnd, className, className.Capacity);
+            StringBuilder title = new StringBuilder(512);
+            GetWindowText(hWnd, title, title.Capacity);
+            lines.Add(hWnd + "\t" + className + "\t" + title);
+            return true;
+        };
+        EnumWindows(callback, IntPtr.Zero);
+        return lines.ToArray();
+    }
+
+    public static string[] GetAllAccessibleNames(IntPtr parent)
+    {
+        List<string> names = new List<string>();
+        EnumWindowsProc callback = delegate(IntPtr hWnd, IntPtr lParam)
+        {
+            foreach (string line in GetAccessibleChildren(hWnd))
+            {
+                string[] parts = line.Split(new char[] { '\t' }, 5);
+                if (parts.Length >= 5 && parts[4].Length > 0)
+                {
+                    names.Add(parts[4]);
+                }
+            }
+            return true;
+        };
+        EnumChildWindows(parent, callback, IntPtr.Zero);
+        return names.ToArray();
+    }
 }
 "@ -ReferencedAssemblies $accessibilityPath
 
@@ -385,6 +462,168 @@ function Close-OwnedWindow {
         Start-Sleep -Milliseconds 50
     }
     throw "窗口未能关闭。"
+}
+
+function Get-ListViewItemInfo {
+    param(
+        [IntPtr]$ListHandle,
+        [string]$Name
+    )
+
+    $children = [UnicherUiTestNative]::GetAccessibleChildren($ListHandle)
+    for ($index = 0; $index -lt $children.Count; $index++) {
+        $parts = $children[$index] -split "`t"
+        if ($parts.Length -ge 5 -and $parts[4] -eq $Name) {
+            return [pscustomobject]@{
+                ChildId = $index + 1
+                Index = $index
+                X = [double]$parts[0]
+                Y = [double]$parts[1]
+                Width = [double]$parts[2]
+                Height = [double]$parts[3]
+                Name = $parts[4]
+            }
+        }
+    }
+    return $null
+}
+
+function Wait-ContextMenu {
+    param(
+        [int]$ProcessId,
+        [IntPtr]$MainWindow,
+        [string]$MenuText,
+        [int]$Attempts = 100
+    )
+
+    for ($attempt = 0; $attempt -lt $Attempts; $attempt++) {
+        foreach ($line in [UnicherUiTestNative]::GetVisibleProcessWindows([uint32]$ProcessId)) {
+            $parts = $line -split "`t"
+            $handle = [IntPtr][int64]$parts[0]
+            if ($handle -eq $MainWindow -or $parts[1] -notlike "WindowsForms10.Window.*") {
+                continue
+            }
+            $children = [UnicherUiTestNative]::GetAccessibleChildren($handle)
+            $item = Get-AccessibleItemInfo $children $MenuText
+            if ($item -ne $null) {
+                return [pscustomobject]@{
+                    Handle = $handle
+                    Item = $item
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 50
+    }
+    throw "等待右键菜单超时：$MenuText"
+}
+
+function Invoke-ListViewContextMenu {
+    param(
+        [System.Diagnostics.Process]$Process,
+        [IntPtr]$MainWindow,
+        [IntPtr]$ListHandle,
+        [string]$ItemName,
+        [string]$MenuText
+    )
+
+    $item = Get-ListViewItemInfo $ListHandle $ItemName
+    if ($item -eq $null) {
+        throw "找不到列表项：$ItemName"
+    }
+    $listRect = [UnicherUiTestNative]::GetWindowRectValues($ListHandle)
+    $clientX = [int][math]::Round(($item.X + $item.Width / 2.0) - $listRect[0])
+    $clientY = [int][math]::Round(($item.Y + $item.Height / 2.0) - $listRect[1])
+    $lParam = [IntPtr](($clientX -band 0xFFFF) -bor (($clientY -band 0xFFFF) -shl 16))
+    [void][UnicherUiTestNative]::PostMessage($ListHandle, 0x0201, [IntPtr]1, $lParam)
+    [void][UnicherUiTestNative]::PostMessage($ListHandle, 0x0202, [IntPtr]0, $lParam)
+    Start-Sleep -Milliseconds 300
+    $selected = [UnicherUiTestNative]::GetSelectedListViewIndex($ListHandle)
+    if ($selected -ne $item.Index) {
+        throw "列表项未选中：预期 $($item.Index)，实际 $selected。"
+    }
+    [void][UnicherUiTestNative]::PostMessage($ListHandle, 0x0204, [IntPtr]2, $lParam)
+    [void][UnicherUiTestNative]::PostMessage($ListHandle, 0x0205, [IntPtr]0, $lParam)
+    $menu = Wait-ContextMenu $Process.Id $MainWindow $MenuText
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    if (-not [UnicherUiTestNative]::InvokeAccessibleChild($menu.Handle, $menu.Item.ChildId)) {
+        throw "无法触发右键菜单项：$MenuText"
+    }
+    $stopwatch.Stop()
+    return $stopwatch.ElapsedMilliseconds
+}
+
+function Assert-StatusContains {
+    param(
+        [IntPtr]$MainWindow,
+        [string]$Expected,
+        [string]$Label
+    )
+
+    foreach ($name in [UnicherUiTestNative]::GetAllAccessibleNames($MainWindow)) {
+        if ($name.Contains($Expected)) {
+            return
+        }
+    }
+    throw "$Label 状态栏缺少内容：$Expected"
+}
+
+function Get-ExplorerWindows {
+    $shell = New-Object -ComObject Shell.Application
+    $list = @()
+    foreach ($window in $shell.Windows()) {
+        $list += [pscustomobject]@{
+            Hwnd = [int64]$window.HWND
+            LocationURL = [string]$window.LocationURL
+        }
+    }
+    return $list
+}
+
+function Close-ExplorerWindow {
+    param([int64]$Hwnd)
+
+    $shell = New-Object -ComObject Shell.Application
+    foreach ($window in $shell.Windows()) {
+        if ([int64]$window.HWND -eq $Hwnd) {
+            try {
+                $window.Quit()
+            }
+            catch {
+            }
+        }
+    }
+}
+
+function Wait-OpenedFolder {
+    param(
+        [string]$Directory,
+        [int64[]]$BeforeHandles,
+        [int]$Attempts = 100
+    )
+
+    $expected = $Directory.TrimEnd('\')
+    for ($attempt = 0; $attempt -lt $Attempts; $attempt++) {
+        foreach ($window in (Get-ExplorerWindows)) {
+            if ($BeforeHandles -contains $window.Hwnd) {
+                continue
+            }
+            if ([string]::IsNullOrEmpty($window.LocationURL)) {
+                continue
+            }
+            $localPath = ""
+            try {
+                $localPath = ([System.Uri]$window.LocationURL).LocalPath.TrimEnd('\')
+            }
+            catch {
+                continue
+            }
+            if ($localPath -ieq $expected) {
+                return $window
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "未找到已打开的目录：$Directory"
 }
 
 function Assert-Contains {
@@ -1317,6 +1556,9 @@ $icoPath = Join-Path (Split-Path -Parent $PSScriptRoot) "assets\unicher.ico"
 Copy-Item -LiteralPath $resolvedExe -Destination $candidateExe
 $exitCode = 0
 $process = $null
+$bigHashDirectory = $null
+$commaParentDirectory = $null
+$openedFolderHandles = @()
 $passed = 0
 $missingVariable = "UNICHER_UI_ANALYSIS_" + [Guid]::NewGuid().ToString("N")
 
@@ -1521,6 +1763,106 @@ try {
     Write-Output "VISUAL UI10 配置编辑器截图：$editorScreenshotPath"
     Close-OwnedWindow $editorWindow
 
+    $listHandle = [UnicherUiTestNative]::FindDescendantByClass($mainWindow, "SysListView32", $true)
+    if ($listHandle -eq [IntPtr]::Zero) {
+        throw "找不到目标列表控件。"
+    }
+
+    $bigHashDirectory = Join-Path $PSScriptRoot (".bin\big-hash-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $bigHashDirectory -Force | Out-Null
+    $bigHashFile = Join-Path $bigHashDirectory "big-zero.bin"
+    $bigStream = [System.IO.File]::Create($bigHashFile)
+    try {
+        $bigStream.SetLength(2GB)
+    }
+    finally {
+        $bigStream.Dispose()
+    }
+    $hashConfig = '{"categories":[{"name":"哈希","tools":[{"name":"大文件哈希","type":"file","path":"' +
+        $bigHashFile.Replace("\", "/") + '","sha256":"' + ("0" * 64) + '"}]}]}'
+    Write-Config $configPath $hashConfig
+    Send-Key $mainWindow 0x74 -WaitForCompletion
+    $hashSnapshotBefore = Get-DirectorySnapshot $caseDirectory
+    $invokeMs = Invoke-ListViewContextMenu $process $mainWindow $listHandle "大文件哈希" "核对 SHA-256…"
+    if ($invokeMs -ge 500) {
+        throw "核对 SHA-256 菜单调用阻塞主窗口：$invokeMs ms。"
+    }
+    Assert-StatusContains $mainWindow "正在核对 SHA-256：大文件哈希" "UI15 核对期间"
+    $responseResult = [IntPtr]::Zero
+    $responseWatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $responseOk = [UnicherUiTestNative]::SendMessageTimeout(
+        $mainWindow, 0, [IntPtr]::Zero, [IntPtr]::Zero, 2, 500, [ref]$responseResult)
+    $responseWatch.Stop()
+    if ($responseOk -eq [IntPtr]::Zero) {
+        throw "核对较大文件期间主窗口未能保持响应。"
+    }
+    $waitWatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $hashDialog = Wait-Dialog $process.Id "SHA-256 核对" 800
+    $waitWatch.Stop()
+    $hashDialogText = [UnicherUiTestNative]::GetLongestStaticText($hashDialog)
+    foreach ($expected in @("工具：大文件哈希", "SHA-256 不匹配", "预期：0000", "实际：")) {
+        Assert-Contains $hashDialogText $expected "大文件 SHA-256 核对结果"
+    }
+    Close-Dialog $hashDialog
+    Start-Sleep -Milliseconds 300
+    Assert-StatusContains $mainWindow "SHA-256 不匹配：大文件哈希" "UI15 核对完成"
+    $hashSnapshotAfter = Get-DirectorySnapshot $caseDirectory
+    Assert-DirectorySnapshotEqual $hashSnapshotBefore $hashSnapshotAfter "UI15"
+    $passed++
+    $info15 = "INFO UI15 大文件=2GB 调用=$($invokeMs)ms 响应检查=$($responseWatch.ElapsedMilliseconds)ms " +
+        "等待结果=$($waitWatch.ElapsedMilliseconds)ms"
+    Write-Output $info15
+    Write-Output "PASS UI15 较大文件 SHA-256 后台核对不阻塞主窗口且配置不变"
+
+    $commaParentDirectory = Join-Path $PSScriptRoot (".bin\open-" + [Guid]::NewGuid().ToString("N"))
+    $commaDirectory = Join-Path $commaParentDirectory "a,b"
+    New-Item -ItemType Directory -Path $commaDirectory -Force | Out-Null
+    $commaFile = Join-Path $commaDirectory "file.txt"
+    Set-Content -LiteralPath $commaFile -Value "open" -Encoding Ascii
+    $rootDirectory = [System.IO.Path]::GetPathRoot($caseDirectory)
+    $rootJson = $rootDirectory.Replace("\", "/")
+    $commaJson = $commaDirectory.Replace("\", "/")
+    $commaFileJson = $commaFile.Replace("\", "/")
+    $directoryConfig = '{"categories":[{"name":"目录","tools":[' +
+        '{"name":"根目录","type":"folder","path":"' + $rootJson + '"},' +
+        '{"name":"逗号目录","type":"folder","path":"' + $commaJson + '"},' +
+        '{"name":"逗号文件","type":"file","path":"' + $commaFileJson + '"}' +
+        ']}]}'
+    Write-Config $configPath $directoryConfig
+    Send-Key $mainWindow 0x74 -WaitForCompletion
+    $directorySnapshotBefore = Get-DirectorySnapshot $caseDirectory
+    $directoryCases = @(
+        @{ Name = "根目录"; MenuText = "打开文件夹"; Directory = $rootDirectory },
+        @{ Name = "逗号目录"; MenuText = "打开文件夹"; Directory = $commaDirectory },
+        @{ Name = "逗号文件"; MenuText = "打开所在目录"; Directory = $commaDirectory }
+    )
+    $directorySummary = @()
+    foreach ($case in $directoryCases) {
+        $beforeWindows = @(Get-ExplorerWindows | ForEach-Object { $_.Hwnd })
+        $openMs = Invoke-ListViewContextMenu $process $mainWindow $listHandle $case.Name $case.MenuText
+        $opened = Wait-OpenedFolder $case.Directory $beforeWindows
+        $openedFolderHandles += $opened.Hwnd
+        $directorySummary += ("$($case.Name)=$openMs" + "ms")
+        Close-ExplorerWindow $opened.Hwnd
+        $closed = $false
+        for ($attempt = 0; $attempt -lt 60; $attempt++) {
+            $stillOpen = @(Get-ExplorerWindows | Where-Object { $_.Hwnd -eq $opened.Hwnd })
+            if ($stillOpen.Count -eq 0) {
+                $closed = $true
+                break
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $closed) {
+            throw "目录窗口未能关闭：$($case.Directory)"
+        }
+    }
+    $directorySnapshotAfter = Get-DirectorySnapshot $caseDirectory
+    Assert-DirectorySnapshotEqual $directorySnapshotBefore $directorySnapshotAfter "UI16"
+    $passed++
+    Write-Output ("INFO UI16 打开目录调用耗时：$($directorySummary -join '，')")
+    Write-Output "PASS UI16 根目录与含逗号路径通过系统默认方式打开所在目录"
+
     [void][UnicherUiTestNative]::PostMessage($mainWindow, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     if (-not $process.WaitForExit(5000)) {
         throw "测试窗口未能正常关闭。"
@@ -1576,8 +1918,21 @@ finally {
             Stop-Process -Id $process.Id -Force
         }
     }
+    foreach ($openedHandle in $openedFolderHandles) {
+        try {
+            Close-ExplorerWindow $openedHandle
+        }
+        catch {
+        }
+    }
     if (Test-Path -LiteralPath $caseDirectory) {
         Remove-Item -LiteralPath $caseDirectory -Recurse -Force
+    }
+    if ($null -ne $bigHashDirectory -and (Test-Path -LiteralPath $bigHashDirectory)) {
+        Remove-Item -LiteralPath $bigHashDirectory -Recurse -Force
+    }
+    if ($null -ne $commaParentDirectory -and (Test-Path -LiteralPath $commaParentDirectory)) {
+        Remove-Item -LiteralPath $commaParentDirectory -Recurse -Force
     }
 }
 [Environment]::Exit($exitCode)

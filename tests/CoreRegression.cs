@@ -38,6 +38,7 @@ namespace unicher
                 RunConfigurationBaseline();
                 RunToolMetadata();
                 RunTargetBaseline();
+                RunDirectoryOpening();
                 RunDiagnostics();
                 RunLaunchErrorClassification();
                 RunConfigurationSources();
@@ -504,6 +505,64 @@ namespace unicher
                     Path.GetFullPath(Path.Combine(caseDirectory, "tools/example.exe")),
                     target.Location,
                     "相对路径基准");
+            });
+        }
+
+        private static void RunDirectoryOpening()
+        {
+            Run("O01", delegate
+            {
+                string root = Path.GetPathRoot(Path.GetFullPath(caseDirectory));
+                ToolItem tool = Tool("根目录", "folder", root);
+                System.Diagnostics.ProcessStartInfo startInfo =
+                    ToolLauncher.CreateOpenDirectoryStartInfo(tool, caseDirectory);
+                EqualIgnoreCase(Path.GetFullPath(root), startInfo.FileName, "根目录打开目标");
+                True(startInfo.UseShellExecute, "根目录交给系统默认方式打开");
+                Equal(string.Empty, startInfo.Arguments ?? string.Empty, "根目录不拼接 explorer 参数");
+            });
+
+            Run("O02", delegate
+            {
+                string directory = CasePath("打开目录,含逗号");
+                Directory.CreateDirectory(directory);
+                ToolItem fileTool = Tool("逗号文件", "file", Path.Combine(directory, "tool.exe"));
+                System.Diagnostics.ProcessStartInfo fileInfo =
+                    ToolLauncher.CreateOpenDirectoryStartInfo(fileTool, caseDirectory);
+                EqualIgnoreCase(directory, fileInfo.FileName, "含逗号文件的父目录");
+                True(fileInfo.UseShellExecute, "含逗号文件目录交给系统默认方式打开");
+                Equal(string.Empty, fileInfo.Arguments ?? string.Empty, "含逗号文件不拼接 explorer 参数");
+
+                ToolItem folderTool = Tool("逗号目录", "folder", directory);
+                System.Diagnostics.ProcessStartInfo folderInfo =
+                    ToolLauncher.CreateOpenDirectoryStartInfo(folderTool, caseDirectory);
+                EqualIgnoreCase(directory, folderInfo.FileName, "含逗号文件夹自身");
+                True(folderInfo.UseShellExecute, "含逗号文件夹交给系统默认方式打开");
+                Equal(string.Empty, folderInfo.Arguments ?? string.Empty, "含逗号文件夹不拼接 explorer 参数");
+            });
+
+            Run("O03", delegate
+            {
+                ToolItem missingFile = Tool("缺失文件", "file", CasePath("open-missing.exe"));
+                System.Diagnostics.ProcessStartInfo fileInfo =
+                    ToolLauncher.CreateOpenDirectoryStartInfo(missingFile, caseDirectory);
+                EqualIgnoreCase(
+                    Path.GetFullPath(caseDirectory),
+                    fileInfo.FileName,
+                    "文件缺失仍打开父目录");
+
+                ToolItem missingFolder = Tool("缺失目录", "folder", CasePath("open-missing-folder"));
+                ToolLaunchException ex = null;
+                try
+                {
+                    ToolLauncher.CreateOpenDirectoryStartInfo(missingFolder, caseDirectory);
+                }
+                catch (ToolLaunchException caught)
+                {
+                    ex = caught;
+                }
+                True(ex != null, "缺失目录报错");
+                Equal(ToolLaunchErrorKind.DirectoryNotFound, ex.Kind, "缺失目录错误分类");
+                Equal("path", ex.Field, "缺失目录错误字段");
             });
         }
 

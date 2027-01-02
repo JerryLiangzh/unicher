@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace unicher
@@ -582,14 +583,43 @@ namespace unicher
             }
 
             statusLabel.Text = "正在核对 SHA-256：" + tool.Name;
-            ToolHashVerificationResult result = null;
-            Cursor previousCursor = Cursor.Current;
-            Cursor.Current = Cursors.WaitCursor;
-            try
+            ThreadPool.QueueUserWorkItem(delegate
             {
-                result = ToolHashVerifier.Verify(tool, baseDirectory);
+                ToolHashVerificationResult result = null;
+                Exception error = null;
+                try
+                {
+                    result = ToolHashVerifier.Verify(tool, baseDirectory);
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        CompleteHashVerification(tool, result, error);
+                    });
+                }
+                catch (InvalidOperationException)
+                {
+                    // 窗口已关闭或句柄不可用，不再显示结果。
+                }
+            });
+        }
+
+        private void CompleteHashVerification(
+            ToolItem tool,
+            ToolHashVerificationResult result,
+            Exception error)
+        {
+            if (IsDisposed)
+            {
+                return;
             }
-            catch (Exception)
+            if (error != null || result == null)
             {
                 statusLabel.Text = "SHA-256 核对失败：" + tool.Name;
                 MessageBox.Show(
@@ -599,10 +629,6 @@ namespace unicher
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return;
-            }
-            finally
-            {
-                Cursor.Current = previousCursor;
             }
 
             statusLabel.Text = BuildHashStatusText(tool, result);
