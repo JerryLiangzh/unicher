@@ -113,8 +113,9 @@ namespace unicher
                 templateBytes);
         }
 
-        // 写入位置由 loadedSnapshot.ConfigPath 决定。依次执行冲突、未知字段、校验三道门禁和
-        // 序列化回读自检，再写临时文件并原子替换；成功后从磁盘重读并返回新快照。
+        // 写入位置由 loadedSnapshot.ConfigPath 决定。依次执行冲突、未知字段、校验三道门禁；
+        // 校验后发现编辑内容与加载快照规范化后相同，则直接返回原快照，不写盘也不新建文件。
+        // 否则继续序列化回读自检，再写临时文件并原子替换；成功后从磁盘重读并返回新快照。
         // 任何失败都不改动原配置，并清理临时文件。
         public static ToolboxConfigSnapshot Save(
             ToolboxConfig editedConfig,
@@ -135,6 +136,10 @@ namespace unicher
             EnsureNoExternalModification(configPath, loadedSnapshot);
             EnsureNoUnknownFields(loadedSnapshot.Bytes);
             NormalizeForSave(editedConfig);
+            if (ConfigEquals(loadedSnapshot.Config, editedConfig))
+            {
+                return loadedSnapshot;
+            }
 
             byte[] output = SerializeAndVerify(editedConfig);
             string tempPath = Path.Combine(directory, TempFileName);
