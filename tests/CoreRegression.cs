@@ -858,6 +858,23 @@ namespace unicher
                 Equal(fileCount, Directory.GetFiles(caseDirectory).Length, "分析不生成文件");
                 True(snippet.Length > 0, "内存 JSON 已生成");
             });
+
+            Run("A11", delegate
+            {
+                ToolItem tool = Tool("启动器目录", "folder", ".");
+                string snippet = ToolJsonSnippet.Serialize(tool);
+                Contains("\r\n  \"admin\": false,", snippet, "复制片段为缩进 JSON");
+                Contains("\"tags\": [ ]", snippet, "复制片段空数组缩进格式");
+                True(snippet.Replace("\r\n", string.Empty).IndexOf('\n') < 0,
+                    "复制片段换行全部使用 CRLF");
+                True(snippet.IndexOf("categories", StringComparison.Ordinal) < 0,
+                    "复制片段不含外层 categories");
+                ToolItem copy = LoadJson(
+                    "{\"categories\":[{\"name\":\"副本\",\"tools\":[" + snippet + "]}]}")
+                    .FlattenTools()[0];
+                Equal("启动器目录", copy.Name, "缩进片段可解析");
+                Equal("folder", copy.Type, "缩进片段保留类型");
+            });
         }
 
         private static void RunLaunchErrorClassification()
@@ -1157,8 +1174,11 @@ namespace unicher
                     "{\"name\":\"T1\",\"path\":\"tools/a.exe\"}," +
                     "{\"name\":\"T2\",\"path\":\"%NO_SUCH_ENV%/b.exe\"}]}]}", false);
                 ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
-                ToolboxConfigStore.Save(snapshot.Config, snapshot);
+                ToolboxConfig edited = ToolboxConfig.Load(path);
+                edited.Categories[0].Name = "B";
+                ToolboxConfigStore.Save(edited, snapshot);
                 List<ToolItem> loaded = ToolboxConfig.Load(path).FlattenTools();
+                Equal("B", loaded[0].Category, "修改后保存内容已更新");
                 Equal("tools/a.exe", loaded[0].Path, "相对路径原文保留");
                 Equal("%NO_SUCH_ENV%/b.exe", loaded[1].Path, "环境变量原文保留");
             });
@@ -1176,6 +1196,95 @@ namespace unicher
                     SingleCategoryConfig("A", Tool("新", "folder", ".")), snapshot);
                 True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "临时文件已清理");
                 Equal("新", ToolboxConfig.Load(path).Categories[0].Tools[0].Name, "保存内容正确");
+            });
+
+            Run("W13", delegate
+            {
+                string dir = NewCaseDirectory("w13");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path,
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\".\"}]}]}", false);
+                DateTime fixedTime = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+                File.SetLastWriteTimeUtc(path, fixedTime);
+                DateTime expectedTime = File.GetLastWriteTimeUtc(path);
+                byte[] before = File.ReadAllBytes(path);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                ToolboxConfigSnapshot saved = ToolboxConfigStore.Save(
+                    ToolboxConfig.Load(path), snapshot);
+                AssertFileBytes(before, path, "无改动保存原字节不变");
+                Equal(expectedTime, File.GetLastWriteTimeUtc(path), "无改动保存时间戳不变");
+                Equal(ToolboxConfigSource.ExternalFile, saved.Source, "无改动返回外置快照");
+                True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "无改动保存无临时文件");
+                Equal(1, Directory.GetFiles(dir).Length, "无改动保存目录不变");
+            });
+
+            Run("W14", delegate
+            {
+                string dir = NewCaseDirectory("w14");
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                ToolboxConfigSnapshot saved = ToolboxConfigStore.Save(
+                    ToolboxConfigStore.Load(dir).Config, snapshot);
+                string path = Path.Combine(dir, "toolbox.json");
+                Equal(ToolboxConfigSource.EmbeddedTemplate, saved.Source, "模板无改动仍为内嵌来源");
+                True(!saved.ExternalFileExists, "模板无改动未标记外置文件");
+                True(!File.Exists(path), "模板无改动不新建配置");
+                Equal(0, Directory.GetFiles(dir).Length, "模板无改动目录为空");
+            });
+
+            Run("W15", delegate
+            {
+                string dir = NewCaseDirectory("w15");
+                string path = Path.Combine(dir, "toolbox.json");
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                ToolboxConfigStore.Save(
+                    SingleCategoryConfig("A", Tool("T", "folder", ".")), snapshot);
+                byte[] bytes = File.ReadAllBytes(path);
+                True(!(bytes.Length >= 3 && bytes[0] == 0xEF &&
+                    bytes[1] == 0xBB && bytes[2] == 0xBF), "缩进输出无 BOM");
+                string text = new UTF8Encoding(false).GetString(bytes);
+                Contains("\r\n  \"categories\": [\r\n", text, "输出为 2 空格缩进 JSON");
+                Contains("\"tags\": [ ]", text, "空数组按缩进序列化器输出");
+                True(text.Replace("\r\n", string.Empty).IndexOf('\n') < 0,
+                    "换行全部使用 CRLF");
+                int adminIndex = text.IndexOf("\"admin\"", StringComparison.Ordinal);
+                int argumentsIndex = text.IndexOf("\"arguments\"", StringComparison.Ordinal);
+                True(adminIndex >= 0 && argumentsIndex > adminIndex, "字段仍按字母序输出");
+                ToolboxConfig loaded = ToolboxConfig.Load(path);
+                Equal("A", loaded.Categories[0].Name, "缩进输出可重新加载");
+                Equal(1, Directory.GetFiles(dir).Length, "缩进保存无额外文件");
+            });
+
+            Run("W16", delegate
+            {
+                string dir = NewCaseDirectory("w16");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path, "{\"categories\":[{\"name\":\"A\",\"tools\":[]}]}", false);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                ToolboxConfig unchanged = ToolboxConfig.Load(path);
+                WriteJson(path, "{\"categories\":[{\"name\":\"B\",\"tools\":[]}]}", false);
+                ToolboxSaveException ex = ExpectSaveError(unchanged, snapshot);
+                Equal(ToolboxSaveErrorKind.ExternalModified, ex.Kind, "无改动仍阻断外部修改");
+                AssertFileBytes(
+                    new UTF8Encoding(false).GetBytes(
+                        "{\"categories\":[{\"name\":\"B\",\"tools\":[]}]}"),
+                    path, "外部内容保留");
+            });
+
+            Run("W17", delegate
+            {
+                string dir = NewCaseDirectory("w17");
+                string path = Path.Combine(dir, "toolbox.json");
+                WriteJson(path,
+                    "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                    "{\"name\":\"T\",\"path\":\".\",\"futureField\":[\"x\"]}]}]}", false);
+                byte[] before = File.ReadAllBytes(path);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                ToolboxSaveException ex = ExpectSaveError(
+                    ToolboxConfig.Load(path), snapshot);
+                Equal(ToolboxSaveErrorKind.UnknownField, ex.Kind, "无改动仍阻断未知字段");
+                Equal(1, ex.UnknownFields.Count, "未知字段数量");
+                AssertFileBytes(before, path, "未知字段原配置不变");
             });
         }
 

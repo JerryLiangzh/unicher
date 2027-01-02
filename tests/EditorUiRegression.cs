@@ -45,6 +45,9 @@ namespace unicher
                 Run("EU14", VerifyInvalidHashBlocksApply);
                 Run("EU15", VerifyDetailPermissionRowFitsContent);
                 Run("EU16", VerifyCompleteEditorLayoutBoundaries);
+                Run("EU17", VerifyUnchangedSaveKeepsExternalFileUntouched);
+                Run("EU18", VerifyUnchangedTemplateSaveCreatesNoFile);
+                Run("EU19", VerifyChangedSaveWritesIndentedJson);
             }
             finally
             {
@@ -466,13 +469,15 @@ namespace unicher
                     }
                     else
                     {
+                        Contains("\r\n", clip, "JSON 片段为缩进输出");
                         Contains("改名后", clip, "JSON 含最新名称");
                         Contains("人工备注", clip, "JSON 含最新说明");
-                        Contains("\"version\":\"3.4.5\"", clip, "JSON 含版本");
-                        Contains("\"source\":\"人工来源\"", clip, "JSON 含来源");
-                        Contains("\"sha256\":\"" + new string('C', 64) + "\"",
+                        Contains("\"version\": \"3.4.5\"", clip, "JSON 含版本");
+                        Contains("\"source\": \"人工来源\"", clip, "JSON 含来源");
+                        Contains("\"sha256\": \"" + new string('C', 64) + "\"",
                             clip, "JSON 含 SHA-256");
-                        Contains("\"tags\":[\"硬件\",\"CPU\"]", clip, "JSON 含标签");
+                        Contains("\"tags\": [\r\n", clip, "JSON 缩进输出标签数组");
+                        Contains("\"硬件\"", clip, "JSON 含标签");
                         True(clip.IndexOf("categories", StringComparison.Ordinal) < 0,
                             "JSON 不含外层 categories");
                     }
@@ -738,6 +743,93 @@ namespace unicher
                 " 分类按钮=[" + buttonSizes + "]" +
                 " 分类按钮区=" + categoryButtons.Size +
                 " 底部按钮高=" + saveButton.Height);
+        }
+
+        private static void VerifyUnchangedSaveKeepsExternalFileUntouched()
+        {
+            string dir = NewCaseDirectory("eu17");
+            string path = WriteExternalConfig(dir,
+                "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
+                "{\"name\":\"T\",\"path\":\".\"}]}]}");
+            byte[] before = File.ReadAllBytes(path);
+            DateTime fixedTime = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(path, fixedTime);
+            DateTime expectedTime = File.GetLastWriteTimeUtc(path);
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+                FindByName<Button>(form, "saveButton").PerformClick();
+                Application.DoEvents();
+                True(!form.Visible, "无改动保存后编辑器已关闭");
+                Equal(DialogResult.OK, form.DialogResult, "无改动保存按成功关闭");
+            }
+
+            AssertFileBytes(before, path, "无改动保存后原配置字节不变");
+            Equal(expectedTime, File.GetLastWriteTimeUtc(path), "无改动保存后时间戳不变");
+            True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "无改动保存无临时文件");
+            Equal(1, Directory.GetFiles(dir).Length, "无改动保存不产生额外文件");
+        }
+
+        private static void VerifyUnchangedTemplateSaveCreatesNoFile()
+        {
+            string dir = NewCaseDirectory("eu18");
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+                FindByName<Button>(form, "saveButton").PerformClick();
+                Application.DoEvents();
+                True(!form.Visible, "模板无改动保存后编辑器已关闭");
+                Equal(DialogResult.OK, form.DialogResult, "模板无改动保存按成功关闭");
+            }
+
+            True(!File.Exists(Path.Combine(dir, "toolbox.json")), "模板无改动保存不新建配置");
+            Equal(0, Directory.GetFiles(dir).Length, "模板无改动保存目录为空");
+        }
+
+        private static void VerifyChangedSaveWritesIndentedJson()
+        {
+            string dir = NewCaseDirectory("eu19");
+
+            using (ConfigEditorForm form = NewEditor(dir))
+            {
+                form.Show();
+                Application.DoEvents();
+                FindByName<Button>(form, "addToolButton").PerformClick();
+                Application.DoEvents();
+                FindByName<TextBox>(form, "toolNameTextBox").Text = "缩进保存工具";
+                FindByName<TextBox>(form, "toolPathTextBox").Text = "tools/indent.exe";
+                FindByName<Button>(form, "applyToolButton").PerformClick();
+                Application.DoEvents();
+                FindByName<Button>(form, "saveButton").PerformClick();
+                Application.DoEvents();
+                True(!form.Visible, "修改保存后编辑器已关闭");
+            }
+
+            string path = Path.Combine(dir, "toolbox.json");
+            True(File.Exists(path), "修改保存生成配置文件");
+            byte[] bytes = File.ReadAllBytes(path);
+            True(!(bytes.Length >= 3 && bytes[0] == 0xEF &&
+                bytes[1] == 0xBB && bytes[2] == 0xBF), "修改保存无 BOM");
+            string text = new UTF8Encoding(false).GetString(bytes);
+            Contains("\r\n  \"categories\": [\r\n", text, "修改保存为缩进 JSON");
+            Contains("\"tags\": [ ]", text, "修改保存空数组格式");
+            List<ToolItem> tools = ToolboxConfigStore.Load(dir).Config.FlattenTools();
+            Equal(6, tools.Count, "模板 5 个工具加新增 1 个");
+            ToolItem added = null;
+            foreach (ToolItem tool in tools)
+            {
+                if (tool.Name == "缩进保存工具")
+                {
+                    added = tool;
+                }
+            }
+            True(added != null, "缩进输出可重新加载");
+            Equal("tools/indent.exe", added.Path, "缩进输出路径往返");
+            Equal(1, Directory.GetFiles(dir).Length, "保存后只有配置文件");
         }
 
         private static T FindControl<T>(Control root, Func<T, bool> predicate) where T : Control
