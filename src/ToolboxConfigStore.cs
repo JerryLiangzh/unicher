@@ -69,11 +69,15 @@ namespace unicher
     // 唯一的配置读写入口，不依赖 WinForms。
     public static class ToolboxConfigStore
     {
-        public const string ConfigFileName = "toolbox.json";
-        public const string TempFileName = "toolbox.json.tmp";
+        public const string ConfigFileName = "unicher-config.json";
+        public const string TempFileName = "unicher-config.json.tmp";
 
-        // 必须与 build.cmd 的 /resource:toolbox.json,<名称> 保持一致。
-        internal const string TemplateResourceName = "unicher.toolbox.json";
+        // 0.9.0 起只识别新文件名。旧 toolbox.json 仅作为历史名称保留：
+        // 不读取、不复制、不重命名、不删除，也不提示。
+        public const string LegacyConfigFileName = "toolbox.json";
+
+        // 必须与 build.cmd 的 /resource:unicher-config.json,<名称> 保持一致。
+        internal const string TemplateResourceName = "unicher-config.json";
 
         // 外置文件存在但读取、解析或校验失败时抛出 ToolboxConfigException，不回退内嵌模板；
         // 外置文件不存在时解析内嵌模板，不创建任何文件。

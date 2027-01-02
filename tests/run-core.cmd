@@ -15,7 +15,7 @@ if not exist "tests\.bin" mkdir "tests\.bin"
   /optimize+ ^
   /codepage:65001 ^
   /out:"tests\.bin\unicher-core-regression.exe" ^
-  /resource:toolbox.json,unicher.toolbox.json ^
+  /resource:unicher-config.json,unicher-config.json ^
   /reference:System.dll ^
   /reference:System.Core.dll ^
   /reference:System.Runtime.Serialization.dll ^
