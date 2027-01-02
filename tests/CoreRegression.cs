@@ -942,7 +942,7 @@ namespace unicher
             Run("S02", delegate
             {
                 string dir = NewCaseDirectory("s02");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path, "{\"categories\":[{\"name\":\"自定义\",\"tools\":[]}]}", false);
                 ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
                 Equal(ToolboxConfigSource.ExternalFile, snapshot.Source, "外置优先");
@@ -954,7 +954,7 @@ namespace unicher
             Run("S03", delegate
             {
                 string dir = NewCaseDirectory("s03");
-                WriteJson(Path.Combine(dir, "toolbox.json"),
+                WriteJson(Path.Combine(dir, "unicher-config.json"),
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[],}]}", false);
                 ToolboxConfigException ex = ExpectStoreLoadError(dir);
                 Equal(ConfigErrorKind.JsonSyntax, ex.Kind, "损坏外置报错不回退");
@@ -963,7 +963,7 @@ namespace unicher
             Run("S04", delegate
             {
                 string dir = NewCaseDirectory("s04");
-                Directory.CreateDirectory(Path.Combine(dir, "toolbox.json"));
+                Directory.CreateDirectory(Path.Combine(dir, "unicher-config.json"));
                 ToolboxConfigException ex = ExpectStoreLoadError(dir);
                 Equal(ConfigErrorKind.Read, ex.Kind, "不可读外置报错");
             });
@@ -977,6 +977,52 @@ namespace unicher
                 Equal("CPU-Z", snapshot.Config.Categories[0].Tools[0].Name, "模板首工具");
                 Equal(5, snapshot.Config.FlattenTools().Count, "模板工具数");
             });
+
+            Run("S06", delegate
+            {
+                string dir = NewCaseDirectory("s06");
+                string legacyPath = Path.Combine(
+                    dir, ToolboxConfigStore.LegacyConfigFileName);
+                byte[] legacyBytes = new UTF8Encoding(false).GetBytes(
+                    "{\"categories\":[{\"name\":\"旧配置\",\"tools\":[]}]}");
+                File.WriteAllBytes(legacyPath, legacyBytes);
+                DateTime legacyTime = File.GetLastWriteTimeUtc(legacyPath);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                Equal(ToolboxConfigSource.EmbeddedTemplate, snapshot.Source, "仅旧文件使用模板");
+                True(!snapshot.ExternalFileExists, "旧文件不算外置配置");
+                True(snapshot.Config.Categories[0].Name != "旧配置", "不读取旧文件内容");
+                AssertFileBytes(legacyBytes, legacyPath, "仅旧文件加载后字节不变");
+                Equal(legacyTime, File.GetLastWriteTimeUtc(legacyPath), "仅旧文件加载后时间戳不变");
+                Equal(1, Directory.GetFiles(dir).Length, "加载不生成其他文件");
+            });
+
+            Run("S07", delegate
+            {
+                string dir = NewCaseDirectory("s07");
+                string path = Path.Combine(dir, ToolboxConfigStore.ConfigFileName);
+                WriteJson(path, "{\"categories\":[{\"name\":\"新配置\",\"tools\":[]}]}", false);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                Equal(ToolboxConfigSource.ExternalFile, snapshot.Source, "仅新文件读取外置");
+                Equal("新配置", snapshot.Config.Categories[0].Name, "读取新文件内容");
+                True(snapshot.ExternalFileExists, "新文件标记外置");
+            });
+
+            Run("S08", delegate
+            {
+                string dir = NewCaseDirectory("s08");
+                WriteJson(
+                    Path.Combine(dir, ToolboxConfigStore.LegacyConfigFileName),
+                    "{\"categories\":[{\"name\":\"旧配置\",\"tools\":[]}]}",
+                    false);
+                WriteJson(
+                    Path.Combine(dir, ToolboxConfigStore.ConfigFileName),
+                    "{\"categories\":[{\"name\":\"新配置\",\"tools\":[]}]}",
+                    false);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                Equal(ToolboxConfigSource.ExternalFile, snapshot.Source, "两者都在读取外置");
+                Equal("新配置", snapshot.Config.Categories[0].Name, "新文件优先");
+                Equal(2, Directory.GetFiles(dir).Length, "加载不删除旧文件");
+            });
         }
 
         private static void RunConfigurationSave()
@@ -988,7 +1034,7 @@ namespace unicher
                 ToolboxConfigSnapshot saved = ToolboxConfigStore.Save(
                     SingleCategoryConfig("编辑", Tool("工具A", "folder", ".")),
                     snapshot);
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 True(File.Exists(path), "首次保存生成配置");
                 Equal(ToolboxConfigSource.ExternalFile, saved.Source, "保存后外置来源");
                 Equal("编辑", ToolboxConfig.Load(path).Categories[0].Name, "磁盘内容");
@@ -1007,10 +1053,10 @@ namespace unicher
                 extra.Tools = new List<ToolItem>();
                 second.Categories.Add(extra);
                 ToolboxConfigStore.Save(second, first);
-                string dir2 = Path.Combine(dir, "toolbox.json");
+                string dir2 = Path.Combine(dir, "unicher-config.json");
                 Equal(1, Directory.GetFiles(dir).Length, "二次保存不产生额外文件");
-                True(!File.Exists(dir + "\\toolbox.json.bak"), "无备份文件");
-                True(!File.Exists(dir + "\\toolbox.json.tmp"), "无临时文件残留");
+                True(!File.Exists(dir + "\\unicher-config.json.bak"), "无备份文件");
+                True(!File.Exists(dir + "\\unicher-config.json.tmp"), "无临时文件残留");
                 Equal(2, ToolboxConfig.Load(dir2).Categories.Count, "内容已更新");
             });
 
@@ -1032,7 +1078,7 @@ namespace unicher
                 tool.Tags = new List<string> { "硬件", "CPU" };
                 ToolboxConfigStore.Save(edited, ToolboxConfigStore.Load(dir));
                 ToolItem loaded = ToolboxConfig.Load(
-                    Path.Combine(dir, "toolbox.json")).FlattenTools()[0];
+                    Path.Combine(dir, "unicher-config.json")).FlattenTools()[0];
                 Equal("中文 \"名称\"", loaded.Name, "名称往返");
                 Equal("file", loaded.Type, "类型往返");
                 Equal("D:/目录/tool.exe", loaded.Path, "路径往返");
@@ -1050,7 +1096,7 @@ namespace unicher
             Run("W04", delegate
             {
                 string dir = NewCaseDirectory("w04");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path,
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
                     "{\"name\":\"T\",\"path\":\".\"}]}]}", false);
@@ -1061,13 +1107,13 @@ namespace unicher
                 Equal(ToolboxSaveErrorKind.Validation, ex.Kind, "校验失败分类");
                 True(ex.InnerException is ToolboxConfigException, "保留定位异常");
                 AssertFileBytes(before, path, "校验失败原配置不变");
-                True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "校验失败无临时文件");
+                True(!File.Exists(Path.Combine(dir, "unicher-config.json.tmp")), "校验失败无临时文件");
             });
 
             Run("W05", delegate
             {
                 string dir = NewCaseDirectory("w05");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path, "{\"categories\":[{\"name\":\"A\",\"tools\":[]}]}", false);
                 ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
                 WriteJson(path, "{\"categories\":[{\"name\":\"B\",\"tools\":[]}]}", false);
@@ -1082,7 +1128,7 @@ namespace unicher
             Run("W06", delegate
             {
                 string dir = NewCaseDirectory("w06");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path, "{\"categories\":[{\"name\":\"A\",\"tools\":[]}]}", false);
                 ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
                 File.Delete(path);
@@ -1095,7 +1141,7 @@ namespace unicher
             Run("W07", delegate
             {
                 string dir = NewCaseDirectory("w07");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
                 WriteJson(path, "{\"categories\":[{\"name\":\"A\",\"tools\":[]}]}", false);
                 ToolboxSaveException ex = ExpectSaveError(
@@ -1107,7 +1153,7 @@ namespace unicher
             Run("W08", delegate
             {
                 string dir = NewCaseDirectory("w08");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path,
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
                     "{\"name\":\"T\",\"path\":\".\",\"futureField\":[\"x\"]}]}]}", false);
@@ -1124,7 +1170,7 @@ namespace unicher
             Run("W09", delegate
             {
                 string dir = NewCaseDirectory("w09");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path,
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
                     "{\"name\":\"T\",\"path\":\".\"}]}]}", false);
@@ -1138,13 +1184,13 @@ namespace unicher
                     Equal(ToolboxSaveErrorKind.ReplaceFailed, ex.Kind, "占用时替换失败");
                 }
                 AssertFileBytes(before, path, "占用时原配置不变");
-                True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "占用时无临时残留");
+                True(!File.Exists(Path.Combine(dir, "unicher-config.json.tmp")), "占用时无临时残留");
             });
 
             Run("W10", delegate
             {
                 string dir = NewCaseDirectory("w10");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path,
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
                     "{\"name\":\"T\",\"path\":\".\"}]}]}", false);
@@ -1162,13 +1208,13 @@ namespace unicher
                     File.SetAttributes(path, FileAttributes.Normal);
                 }
                 AssertFileBytes(before, path, "只读时原配置不变");
-                True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "只读时无临时残留");
+                True(!File.Exists(Path.Combine(dir, "unicher-config.json.tmp")), "只读时无临时残留");
             });
 
             Run("W11", delegate
             {
                 string dir = NewCaseDirectory("w11");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path,
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
                     "{\"name\":\"T1\",\"path\":\"tools/a.exe\"}," +
@@ -1186,22 +1232,22 @@ namespace unicher
             Run("W12", delegate
             {
                 string dir = NewCaseDirectory("w12");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path,
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
                     "{\"name\":\"T\",\"path\":\".\"}]}]}", false);
-                WriteJson(Path.Combine(dir, "toolbox.json.tmp"), "垃圾", false);
+                WriteJson(Path.Combine(dir, "unicher-config.json.tmp"), "垃圾", false);
                 ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
                 ToolboxConfigStore.Save(
                     SingleCategoryConfig("A", Tool("新", "folder", ".")), snapshot);
-                True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "临时文件已清理");
+                True(!File.Exists(Path.Combine(dir, "unicher-config.json.tmp")), "临时文件已清理");
                 Equal("新", ToolboxConfig.Load(path).Categories[0].Tools[0].Name, "保存内容正确");
             });
 
             Run("W13", delegate
             {
                 string dir = NewCaseDirectory("w13");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path,
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
                     "{\"name\":\"T\",\"path\":\".\"}]}]}", false);
@@ -1215,7 +1261,7 @@ namespace unicher
                 AssertFileBytes(before, path, "无改动保存原字节不变");
                 Equal(expectedTime, File.GetLastWriteTimeUtc(path), "无改动保存时间戳不变");
                 Equal(ToolboxConfigSource.ExternalFile, saved.Source, "无改动返回外置快照");
-                True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "无改动保存无临时文件");
+                True(!File.Exists(Path.Combine(dir, "unicher-config.json.tmp")), "无改动保存无临时文件");
                 Equal(1, Directory.GetFiles(dir).Length, "无改动保存目录不变");
             });
 
@@ -1225,7 +1271,7 @@ namespace unicher
                 ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
                 ToolboxConfigSnapshot saved = ToolboxConfigStore.Save(
                     ToolboxConfigStore.Load(dir).Config, snapshot);
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 Equal(ToolboxConfigSource.EmbeddedTemplate, saved.Source, "模板无改动仍为内嵌来源");
                 True(!saved.ExternalFileExists, "模板无改动未标记外置文件");
                 True(!File.Exists(path), "模板无改动不新建配置");
@@ -1235,7 +1281,7 @@ namespace unicher
             Run("W15", delegate
             {
                 string dir = NewCaseDirectory("w15");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
                 ToolboxConfigStore.Save(
                     SingleCategoryConfig("A", Tool("T", "folder", ".")), snapshot);
@@ -1258,7 +1304,7 @@ namespace unicher
             Run("W16", delegate
             {
                 string dir = NewCaseDirectory("w16");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path, "{\"categories\":[{\"name\":\"A\",\"tools\":[]}]}", false);
                 ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
                 ToolboxConfig unchanged = ToolboxConfig.Load(path);
@@ -1274,7 +1320,7 @@ namespace unicher
             Run("W17", delegate
             {
                 string dir = NewCaseDirectory("w17");
-                string path = Path.Combine(dir, "toolbox.json");
+                string path = Path.Combine(dir, "unicher-config.json");
                 WriteJson(path,
                     "{\"categories\":[{\"name\":\"A\",\"tools\":[" +
                     "{\"name\":\"T\",\"path\":\".\",\"futureField\":[\"x\"]}]}]}", false);
@@ -1285,6 +1331,27 @@ namespace unicher
                 Equal(ToolboxSaveErrorKind.UnknownField, ex.Kind, "无改动仍阻断未知字段");
                 Equal(1, ex.UnknownFields.Count, "未知字段数量");
                 AssertFileBytes(before, path, "未知字段原配置不变");
+            });
+
+            Run("W18", delegate
+            {
+                string dir = NewCaseDirectory("w18");
+                string legacyPath = Path.Combine(
+                    dir, ToolboxConfigStore.LegacyConfigFileName);
+                byte[] legacyBytes = new UTF8Encoding(false).GetBytes(
+                    "{\"categories\":[{\"name\":\"旧配置\",\"tools\":[]}]}");
+                File.WriteAllBytes(legacyPath, legacyBytes);
+                DateTime legacyTime = File.GetLastWriteTimeUtc(legacyPath);
+                ToolboxConfigSnapshot snapshot = ToolboxConfigStore.Load(dir);
+                ToolboxConfigSnapshot saved = ToolboxConfigStore.Save(
+                    SingleCategoryConfig("新配置", Tool("T", "folder", ".")), snapshot);
+                string path = Path.Combine(dir, ToolboxConfigStore.ConfigFileName);
+                True(File.Exists(path), "保存生成新配置文件");
+                Equal(ToolboxConfigSource.ExternalFile, saved.Source, "保存后读新文件");
+                Equal("新配置", ToolboxConfig.Load(path).Categories[0].Name, "新文件内容");
+                AssertFileBytes(legacyBytes, legacyPath, "保存不修改旧文件");
+                Equal(legacyTime, File.GetLastWriteTimeUtc(legacyPath), "保存不改旧文件时间戳");
+                Equal(2, Directory.GetFiles(dir).Length, "保存不删除旧文件");
             });
         }
 
