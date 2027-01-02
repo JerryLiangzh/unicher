@@ -31,7 +31,7 @@ namespace unicher
                 binaryDirectory,
                 "analysis-ui-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(caseDirectory);
-            configPath = Path.Combine(caseDirectory, "toolbox.json");
+            configPath = Path.Combine(caseDirectory, "unicher-config.json");
             File.WriteAllText(configPath,
                 "{\"categories\":[{\"name\":\"一\",\"tools\":[" +
                 "{\"name\":\"同名\",\"type\":\"folder\",\"path\":\".\",\"admin\":true}," +

@@ -1547,7 +1547,7 @@ $resolvedExe = (Resolve-Path $ExePath).Path
 $caseDirectory = Join-Path $PSScriptRoot (".bin\ui-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $caseDirectory -Force | Out-Null
 $candidateExe = Join-Path $caseDirectory "unicher.exe"
-$configPath = Join-Path $caseDirectory "toolbox.json"
+$configPath = Join-Path $caseDirectory "unicher-config.json"
 $screenshotPath = Join-Path $PSScriptRoot ".bin\ui-inspection.png"
 $analysisScreenshotPath = Join-Path $PSScriptRoot ".bin\analysis-inspection.png"
 $editorScreenshotPath = Join-Path $PSScriptRoot ".bin\editor-inspection.png"
@@ -1869,7 +1869,7 @@ try {
     }
     $files = @(Get-ChildItem -LiteralPath $caseDirectory -File)
     if ($files.Count -ne 2 -or
-        @($files | Where-Object { $_.Name -notin @("unicher.exe", "toolbox.json") }).Count -ne 0) {
+        @($files | Where-Object { $_.Name -notin @("unicher.exe", "unicher-config.json") }).Count -ne 0) {
         throw "启动器生成了额外文件。"
     }
     $passed++

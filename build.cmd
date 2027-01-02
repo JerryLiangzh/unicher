@@ -17,7 +17,7 @@ if not exist "dist" mkdir "dist"
   /win32manifest:app.manifest ^
   /win32icon:assets\unicher.ico ^
   /out:"dist\unicher.exe" ^
-  /resource:toolbox.json,unicher.toolbox.json ^
+  /resource:unicher-config.json,unicher-config.json ^
   /reference:System.dll ^
   /reference:System.Core.dll ^
   /reference:System.Drawing.dll ^
@@ -38,7 +38,7 @@ if errorlevel 1 goto build_failed
 
 echo.
 echo Build succeeded: dist\unicher.exe
-echo Default template is embedded; press F7 in the app to edit and save toolbox.json.
+echo Default template is embedded; press F7 in the app to edit and save unicher-config.json.
 popd
 pause
 exit /b 0

@@ -99,7 +99,7 @@ namespace unicher
                 Application.DoEvents();
             }
 
-            string path = Path.Combine(dir, "toolbox.json");
+            string path = Path.Combine(dir, "unicher-config.json");
             True(File.Exists(path), "保存后生成配置文件");
             Equal(1, Directory.GetFiles(dir).Length, "保存后只有配置文件");
             List<ToolItem> tools = ToolboxConfigStore.Load(dir).Config.FlattenTools();
@@ -407,9 +407,9 @@ namespace unicher
                 Application.DoEvents();
             }
 
-            string path = Path.Combine(dir, "toolbox.json");
+            string path = Path.Combine(dir, "unicher-config.json");
             True(File.Exists(path), "保存后生成配置文件");
-            True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "无临时文件残留");
+            True(!File.Exists(Path.Combine(dir, "unicher-config.json.tmp")), "无临时文件残留");
             Equal(1, Directory.GetFiles(dir).Length, "目录只有配置文件");
 
             List<ToolItem> tools = ToolboxConfigStore.Load(dir).Config.FlattenTools();
@@ -524,7 +524,7 @@ namespace unicher
             }
 
             AssertFileBytes(before, path, "阻断后配置字节不变");
-            True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "阻断后无临时文件");
+            True(!File.Exists(Path.Combine(dir, "unicher-config.json.tmp")), "阻断后无临时文件");
         }
 
         private static void VerifyMetadataEditAndSave()
@@ -768,7 +768,7 @@ namespace unicher
 
             AssertFileBytes(before, path, "无改动保存后原配置字节不变");
             Equal(expectedTime, File.GetLastWriteTimeUtc(path), "无改动保存后时间戳不变");
-            True(!File.Exists(Path.Combine(dir, "toolbox.json.tmp")), "无改动保存无临时文件");
+            True(!File.Exists(Path.Combine(dir, "unicher-config.json.tmp")), "无改动保存无临时文件");
             Equal(1, Directory.GetFiles(dir).Length, "无改动保存不产生额外文件");
         }
 
@@ -786,7 +786,7 @@ namespace unicher
                 Equal(DialogResult.OK, form.DialogResult, "模板无改动保存按成功关闭");
             }
 
-            True(!File.Exists(Path.Combine(dir, "toolbox.json")), "模板无改动保存不新建配置");
+            True(!File.Exists(Path.Combine(dir, "unicher-config.json")), "模板无改动保存不新建配置");
             Equal(0, Directory.GetFiles(dir).Length, "模板无改动保存目录为空");
         }
 
@@ -809,7 +809,7 @@ namespace unicher
                 True(!form.Visible, "修改保存后编辑器已关闭");
             }
 
-            string path = Path.Combine(dir, "toolbox.json");
+            string path = Path.Combine(dir, "unicher-config.json");
             True(File.Exists(path), "修改保存生成配置文件");
             byte[] bytes = File.ReadAllBytes(path);
             True(!(bytes.Length >= 3 && bytes[0] == 0xEF &&
@@ -963,7 +963,7 @@ namespace unicher
 
         private static string WriteExternalConfig(string dir, string json)
         {
-            string path = Path.Combine(dir, "toolbox.json");
+            string path = Path.Combine(dir, "unicher-config.json");
             File.WriteAllText(path, json, new UTF8Encoding(false));
             return path;
         }
