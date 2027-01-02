@@ -135,6 +135,29 @@ namespace unicher
 
         public static void OpenDirectory(ToolItem tool, string baseDirectory)
         {
+            ProcessStartInfo startInfo = CreateOpenDirectoryStartInfo(tool, baseDirectory);
+            try
+            {
+                using (Process process = Process.Start(startInfo))
+                {
+                }
+            }
+            catch (Win32Exception ex)
+            {
+                throw new ToolLaunchException(
+                    ToolLaunchErrorKind.StartFailed,
+                    "path",
+                    "Windows 无法打开目标目录：\r\n" + startInfo.FileName,
+                    ex);
+            }
+        }
+
+        // 交给系统按默认方式打开目录（与双击文件夹一致），不拼接 explorer.exe 参数，
+        // 以正确处理根目录和含逗号路径，并尊重系统默认文件管理器。
+        internal static ProcessStartInfo CreateOpenDirectoryStartInfo(
+            ToolItem tool,
+            string baseDirectory)
+        {
             ToolTarget target = ResolveTarget(tool, baseDirectory);
             if (target.Type == ToolTargetType.Uri)
             {
@@ -156,23 +179,9 @@ namespace unicher
             }
 
             ProcessStartInfo startInfo = new ProcessStartInfo();
-            startInfo.FileName = "explorer.exe";
-            startInfo.Arguments = "\"" + directory + "\"";
+            startInfo.FileName = directory;
             startInfo.UseShellExecute = true;
-            try
-            {
-                using (Process process = Process.Start(startInfo))
-                {
-                }
-            }
-            catch (Win32Exception ex)
-            {
-                throw new ToolLaunchException(
-                    ToolLaunchErrorKind.StartFailed,
-                    "path",
-                    "Windows 无法打开目标目录：\r\n" + directory,
-                    ex);
-            }
+            return startInfo;
         }
 
         internal static ToolLaunchException ClassifyShellException(Win32Exception ex)
